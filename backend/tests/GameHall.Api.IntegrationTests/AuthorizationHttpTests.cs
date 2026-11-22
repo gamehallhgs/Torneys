@@ -13,6 +13,7 @@ namespace GameHall.Api.IntegrationTests;
 /// Autorização pela API de verdade (o programa completo, contra uma base de dados nova). Os tokens são criados
 /// com o TokenService, como o login faz, para não depender do envio de emails.
 /// </summary>
+[Collection("Api")]
 public class AuthorizationHttpTests : IAsyncLifetime
 {
     private TestDb _db = null!;
@@ -29,6 +30,7 @@ public class AuthorizationHttpTests : IAsyncLifetime
         Environment.SetEnvironmentVariable("ConnectionStrings__Default", _db.ConnectionString);
         Environment.SetEnvironmentVariable("Jwt__SigningKey", "integration-test-signing-key-0123456789abcdef");
         Environment.SetEnvironmentVariable("Security__Pepper", "integration-test-pepper-0123456789abcdef");
+        Environment.SetEnvironmentVariable("Security__StaffMfaKey", "integration-test-staff-mfa-key-0123456789abcdef");
         Environment.SetEnvironmentVariable("Security__CheckPwnedPasswords", "false");
         Environment.SetEnvironmentVariable("Lifecycle__Enabled", "false");
         _factory = new WebApplicationFactory<Program>();
@@ -202,5 +204,48 @@ public class AuthorizationHttpTests : IAsyncLifetime
         var res = await Client(u).PatchAsJsonAsync("/api/v1/me/name", new { displayName = "Puta Bonita" });
 
         Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+    }
+
+    /// <summary>
+    /// Fase 10a: registar-se com o email de um membro do staff tem de responder como um email que já existe
+    /// (202, igual ao registo normal) e não pode criar nenhuma conta de jogador.
+    /// </summary>
+    [PgFact]
+    public async Task Registering_with_a_staff_email_answers_like_an_existing_email_and_creates_nothing()
+    {
+        var legal = _factory!.Services.GetRequiredService<GameHall.Api.Modules.Legal.LegalDocuments>();
+        await using (var c = await _db.Source.OpenConnectionAsync())
+        {
+            await Dapper.SqlMapper.ExecuteAsync(c,
+                """
+                INSERT INTO staff_users (id, role, email, display_name, password_hash)
+                VALUES (gen_random_uuid(), 'admin', 'staff.registo@teste.pt', 'Admin de teste', 'x')
+                """);
+        }
+
+        HttpResponseMessage Register(string email, string username) => _factory!.CreateClient().PostAsJsonAsync("/api/v1/auth/register", new
+        {
+            email,
+            password = "Correct-Horse-Battery-Staple-77",
+            displayName = "Maria Teste",
+            birthDate = "1995-05-05",
+            acceptTerms = true,
+            acceptPrivacy = true,
+            termsVersion = legal.Terms.Version,
+            privacyVersion = legal.Privacy.Version,
+            username,
+            gender = "female",
+        }).GetAwaiter().GetResult();
+
+        var control = Register("novo.jogador@teste.pt", "maria.controlo");
+        Assert.True(control.StatusCode == HttpStatusCode.Accepted, "Registo normal falhou: " + await control.Content.ReadAsStringAsync());
+
+        var staff = Register("Staff.Registo@teste.pt", "maria.staff");
+
+        Assert.Equal(HttpStatusCode.Accepted, staff.StatusCode);
+        await using var conn = await _db.Source.OpenConnectionAsync();
+        var players = await Dapper.SqlMapper.ExecuteScalarAsync<long>(conn,
+            "SELECT count(*) FROM users WHERE email = 'staff.registo@teste.pt'");
+        Assert.Equal(0, players);
     }
 }

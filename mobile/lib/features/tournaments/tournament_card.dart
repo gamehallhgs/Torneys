@@ -44,7 +44,7 @@ class TournamentCard extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        StatusChip(status: t.status),
+                        StatusChip(status: t.status, suspended: t.suspended),
                         if (t.showFullFlag) ...[
                           const SizedBox(height: 6),
                           FullFlag(soldOut: t.isSoldOut),
@@ -70,6 +70,7 @@ class TournamentCard extends StatelessWidget {
                   ],
                 ),
                 if (t.status == 'registration_open' &&
+                    !t.suspended &&
                     TournamentLabels.countdown(t.registrationClosesAt) != null) ...[
                   const SizedBox(height: 10),
                   _Line(Icons.timer_outlined, TournamentLabels.countdown(t.registrationClosesAt)!, color: Colors.amber),
@@ -120,13 +121,16 @@ class FullFlag extends StatelessWidget {
 }
 
 class StatusChip extends StatelessWidget {
-  const StatusChip({super.key, required this.status});
+  const StatusChip({super.key, required this.status, this.suspended = false});
 
   final String status;
+  final bool suspended;
 
   @override
   Widget build(BuildContext context) {
-    final color = switch (status) {
+    final color = suspended
+        ? Colors.redAccent
+        : switch (status) {
       'registration_open' => GhColors.success,
       'ongoing' => const Color(0xFFFFC857),
       'registration_closed' => const Color(0xFFFFA07A),
@@ -140,7 +144,7 @@ class StatusChip extends StatelessWidget {
         border: Border.all(color: color.withValues(alpha: 0.7)),
       ),
       child: Text(
-        TournamentLabels.status(status),
+        TournamentLabels.statusOf(status, suspended: suspended),
         style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700),
       ),
     );

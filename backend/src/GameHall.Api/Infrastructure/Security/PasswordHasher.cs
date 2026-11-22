@@ -30,21 +30,26 @@ public sealed class PasswordHasher
         _dummyHash = new Lazy<string>(() => Hash("gamehall-dummy-password-for-timing"));
     }
 
-    public string Hash(string password)
+    public string Hash(string password) => Hash(password, _pepper);
+
+    /// <summary>Com um pepper explícito (usado pelo hasher do staff, que guarda a versão do pepper).</summary>
+    public string Hash(string password, byte[] pepper)
     {
         var salt = RandomNumberGenerator.GetBytes(SaltSize);
-        var hash = Compute(password, salt, MemoryKiB, Iterations, Parallelism, HashSize);
+        var hash = Compute(password, pepper, salt, MemoryKiB, Iterations, Parallelism, HashSize);
         return $"$argon2id$v=19$m={MemoryKiB},t={Iterations},p={Parallelism}${Convert.ToBase64String(salt)}${Convert.ToBase64String(hash)}";
     }
 
-    public bool Verify(string password, string stored)
+    public bool Verify(string password, string stored) => Verify(password, stored, _pepper);
+
+    public bool Verify(string password, string stored, byte[] pepper)
     {
         if (!TryParse(stored, out var m, out var t, out var p, out var salt, out var expected))
         {
             return false;
         }
 
-        var actual = Compute(password, salt, m, t, p, expected.Length);
+        var actual = Compute(password, pepper, salt, m, t, p, expected.Length);
         return CryptographicOperations.FixedTimeEquals(actual, expected);
     }
 
@@ -65,9 +70,9 @@ public sealed class PasswordHasher
         return m < MemoryKiB || t < Iterations || p != Parallelism || hash.Length != HashSize;
     }
 
-    private byte[] Compute(string password, byte[] salt, int memoryKiB, int iterations, int parallelism, int length)
+    private static byte[] Compute(string password, byte[] pepper, byte[] salt, int memoryKiB, int iterations, int parallelism, int length)
     {
-        var peppered = HMACSHA256.HashData(_pepper, Encoding.UTF8.GetBytes(password));
+        var peppered = HMACSHA256.HashData(pepper, Encoding.UTF8.GetBytes(password));
         using var argon = new Argon2id(peppered)
         {
             Salt = salt,

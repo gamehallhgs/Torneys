@@ -234,7 +234,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen> {
       _Section(
         title: 'Equipas (${d.teams.length})',
         children: [
-          if (s.status == 'registration_open')
+          if (s.status == 'registration_open' && !s.suspended)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(
@@ -307,11 +307,19 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen> {
           spacing: 8,
           runSpacing: 6,
           children: [
-            StatusChip(status: s.status),
+            StatusChip(status: s.status, suspended: s.suspended),
             if (s.showFullFlag) FullFlag(soldOut: s.isSoldOut),
           ],
         ),
       ),
+      if (s.suspended) ...[
+        const SizedBox(height: 12),
+        GhBanner.error(
+          s.suspensionReason == null || s.suspensionReason!.isEmpty
+              ? 'Torneio suspenso pela organização. Avisamos quando houver novidades.'
+              : 'Torneio suspenso pela organização. Motivo: ${s.suspensionReason}',
+        ),
+      ],
       if (d.description != null && d.description!.isNotEmpty) ...[
         const SizedBox(height: 16),
         Text(d.description!, style: const TextStyle(height: 1.4)),
@@ -345,7 +353,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen> {
           textAlign: TextAlign.center,
           style: TextStyle(color: Colors.white60, fontSize: 12),
         ),
-      ] else
+      ] else if (!s.suspended)
         GhBanner.error(TournamentLabels.ineligible(
           d.ineligibleReason,
           minAge: s.minAge,

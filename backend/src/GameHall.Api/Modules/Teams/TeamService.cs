@@ -19,6 +19,11 @@ internal static class TeamErrors
     public static readonly ApiError TeamFull = new(409, "team_full", "A equipa já está completa.");
     public static readonly ApiError TeamNotJoinable = new(409, "team_not_joinable", "Não é possível pedir para entrar nesta equipa.");
     public static readonly ApiError RegistrationClosed = new(409, "registration_closed", "As inscrições deste torneio não estão abertas.");
+    public static readonly ApiError TournamentSuspended = new(409, "tournament_suspended", "Este torneio está suspenso pela organização.");
+
+    /// <summary>Erro quando o torneio não aceita a ação: «suspenso» tem o seu próprio código.</summary>
+    public static ApiError NotOpen(string effectiveStatus) => effectiveStatus == "suspended" ? TournamentSuspended : RegistrationClosed;
+
     public static readonly ApiError NotPending = new(409, "not_pending", "Este pedido já foi tratado.");
     public static readonly ApiError NameTaken = new(409, "team_name_taken", "Já existe uma equipa com esse nome neste torneio.");
     public static readonly ApiError ColorTaken = new(409, "team_color_taken", "Já existe uma equipa com essa cor neste torneio.");
@@ -88,6 +93,7 @@ internal static class TeamErrors
         reason switch
         {
             "registration_closed" => RegistrationClosed,
+            "tournament_suspended" => TournamentSuspended,
             "team_closed" => TeamClosed,
             _ => new ApiError(409, reason, CloseMessage(reason, minPlayers, notReady, penalized))
         };
@@ -109,6 +115,7 @@ internal static class TeamErrors
     public static ApiError FromReason(string reason) => reason switch
     {
         "registration_closed" => RegistrationClosed,
+        "tournament_suspended" => TournamentSuspended,
         "age_too_young" => AgeTooYoung,
         "age_too_old" => AgeTooOld,
         "gender_not_allowed" => GenderNotAllowed,
@@ -169,7 +176,7 @@ public sealed class TeamService(
             }
 
             var reason = TournamentRules.WhyCannotCreateTeam(
-                gate.Status, gate.TeamsConfirmed, gate.MaxTeams, gate.MinAge, gate.MaxAge, age.Value,
+                gate.EffectiveStatus, gate.TeamsConfirmed, gate.MaxTeams, gate.MinAge, gate.MaxAge, age.Value,
                 gate.Gender, gender);
             if (reason is not null)
             {
@@ -234,7 +241,7 @@ public sealed class TeamService(
         var penaltyUntil = await TeamStore.PenaltyUntilAsync(c, null, team.TournamentId, userId, now);
 
         var blocked = TeamRules.JoinBlockedReason(
-            team.HostUserId is not null, isMember, team.TournamentStatus,
+            team.HostUserId is not null, isMember, team.EffectiveStatus,
             myTeamId is not null && myTeamId != teamId,
             team.MinAge, team.MaxAge, age.Value, members.Count, team.MaxPlayersPerTeam,
             pendingRequestId is not null,
@@ -276,7 +283,7 @@ public sealed class TeamService(
         {
             penalizedNames = await TeamStore.PenalizedMembersAsync(c, null, teamId, now);
             closeReason = ReservationRules.WhyCannotClose(
-                team.TournamentStatus, false, members.Count, team.MinPlayersPerTeam, notReady, penalizedNames.Count);
+                team.EffectiveStatus, false, members.Count, team.MinPlayersPerTeam, notReady, penalizedNames.Count);
             closeMessage = closeReason is null
                 ? null
                 : TeamErrors.CloseMessage(closeReason, team.MinPlayersPerTeam, notReady, penalizedNames);
@@ -323,11 +330,11 @@ public sealed class TeamService(
             new TeamMeDto(
                 isMember, isHost, pendingRequestId, pendingInviteId, myTeamId, blocked is null, blocked,
                 TeamRules.CanInvite(isHost, isMember, team.MembersCanInvite) &&
-                team.ClosedAt is null && team.TournamentStatus == "registration_open",
+                team.ClosedAt is null && team.EffectiveStatus == "registration_open",
                 isMember && (me!.Ready || isHost), penaltyUntil,
                 isHost && closeReason is null && state == ReservationRules.Forming,
                 closeReason, closeMessage,
-                isHost && team.ClosedAt is not null && team.ConfirmedAt is null && team.TournamentStatus == "registration_open",
+                isHost && team.ClosedAt is not null && team.ConfirmedAt is null && team.EffectiveStatus == "registration_open",
                 isHost && team.ConfirmedAt is null && !team.IsDemo),
             reservation,
             payment,
@@ -389,7 +396,7 @@ public sealed class TeamService(
             }
 
             var reason = TournamentRules.WhyCannotParticipate(
-                team.TournamentStatus, team.MinAge, team.MaxAge, age.Value, team.Gender, gender);
+                team.EffectiveStatus, team.MinAge, team.MaxAge, age.Value, team.Gender, gender);
             if (reason is not null)
             {
                 return TeamErrors.FromReason(reason);
@@ -507,9 +514,9 @@ public sealed class TeamService(
                 return null;
             }
 
-            if (team.TournamentStatus != "registration_open")
+            if (team.EffectiveStatus != "registration_open")
             {
-                return TeamErrors.RegistrationClosed;
+                return TeamErrors.NotOpen(team.EffectiveStatus);
             }
 
             if (team.ClosedAt is not null)
@@ -643,9 +650,9 @@ public sealed class TeamService(
                 return TeamErrors.InviteNotAllowed;
             }
 
-            if (team.TournamentStatus != "registration_open")
+            if (team.EffectiveStatus != "registration_open")
             {
-                return TeamErrors.RegistrationClosed;
+                return TeamErrors.NotOpen(team.EffectiveStatus);
             }
 
             if (team.ClosedAt is not null)
@@ -756,7 +763,7 @@ public sealed class TeamService(
             }
 
             var reason = TournamentRules.WhyCannotParticipate(
-                team.TournamentStatus, team.MinAge, team.MaxAge, age.Value, team.Gender, gender);
+                team.EffectiveStatus, team.MinAge, team.MaxAge, age.Value, team.Gender, gender);
             if (reason is not null)
             {
                 return TeamErrors.FromReason(reason);
@@ -963,7 +970,7 @@ public sealed class TeamService(
         }
 
         var reason = TournamentRules.WhyCannotParticipate(
-            team.TournamentStatus, team.MinAge, team.MaxAge, age, team.Gender, gender);
+            team.EffectiveStatus, team.MinAge, team.MaxAge, age, team.Gender, gender);
         if (reason is not null)
         {
             return TeamErrors.FromReason(reason);
@@ -1107,9 +1114,9 @@ public sealed class TeamService(
                 return TeamErrors.TeamNotFound;
             }
 
-            if (team.TournamentStatus is not ("registration_open" or "registration_closed"))
+            if (team.EffectiveStatus is not ("registration_open" or "registration_closed"))
             {
-                return TeamErrors.RegistrationClosed;
+                return TeamErrors.NotOpen(team.EffectiveStatus);
             }
 
             var updated = await TeamStore.SetPositionAsync(c, tx, teamId, userId, position!);
@@ -1137,9 +1144,9 @@ public sealed class TeamService(
                 return TeamErrors.NotHost;
             }
 
-            if (team.TournamentStatus is not ("registration_open" or "registration_closed"))
+            if (team.EffectiveStatus is not ("registration_open" or "registration_closed"))
             {
-                return TeamErrors.RegistrationClosed;
+                return TeamErrors.NotOpen(team.EffectiveStatus);
             }
 
             var members = await TeamStore.MembersAsync(c, tx, teamId);
@@ -1176,9 +1183,9 @@ public sealed class TeamService(
                 return TeamErrors.NotMember;
             }
 
-            if (team.TournamentStatus != "registration_open")
+            if (team.EffectiveStatus != "registration_open")
             {
-                return TeamErrors.RegistrationClosed;
+                return TeamErrors.NotOpen(team.EffectiveStatus);
             }
 
             if (team.HostUserId == userId)
@@ -1216,9 +1223,9 @@ public sealed class TeamService(
                 return TeamErrors.NotHost;
             }
 
-            if (team.TournamentStatus != "registration_open")
+            if (team.EffectiveStatus != "registration_open")
             {
-                return TeamErrors.RegistrationClosed;
+                return TeamErrors.NotOpen(team.EffectiveStatus);
             }
 
             if (memberId == hostId)
@@ -1256,9 +1263,9 @@ public sealed class TeamService(
                 return TeamErrors.TeamNotFound;
             }
 
-            if (team.TournamentStatus != "registration_open")
+            if (team.EffectiveStatus != "registration_open")
             {
-                return TeamErrors.RegistrationClosed;
+                return TeamErrors.NotOpen(team.EffectiveStatus);
             }
 
             if (team.ClosedAt is not null)
@@ -1311,7 +1318,7 @@ public sealed class TeamService(
             var notReady = members.Count(m => m.UserId != team.HostUserId && !m.Ready);
             var penalized = await TeamStore.PenalizedMembersAsync(c, tx, teamId, Now);
             var reason = ReservationRules.WhyCannotClose(
-                team.TournamentStatus, team.ClosedAt is not null, members.Count, team.MinPlayersPerTeam,
+                team.EffectiveStatus, team.ClosedAt is not null, members.Count, team.MinPlayersPerTeam,
                 notReady, penalized.Count);
             if (reason is not null)
             {
@@ -1381,7 +1388,7 @@ public sealed class TeamService(
                 }
 
                 // Depois do prazo das inscrições já não se volta à formação (a equipa seria eliminada).
-                if (team.TournamentStatus != "registration_open")
+                if (team.EffectiveStatus != "registration_open")
                 {
                     return TeamErrors.ReopenAfterDeadline;
                 }

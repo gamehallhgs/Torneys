@@ -141,3 +141,5 @@
 /src/tests/GameHall.Api.Tests/obj/Debug/net10.0/GameHall.Api.Tests.pdb
 /src/tests/GameHall.Api.Tests/obj/Debug/net10.0/GameHall.Api.Tests.genruntimeconfig.cache
 /src/tests/GameHall.Api.Tests/obj/Debug/net10.0/ref/GameHall.Api.Tests.dll
+/src/tests/GameHall.Api.Tests/bin/Debug/net10.0/Database/Migrations/020_staff_identity.sql
+/src/tests/GameHall.Api.Tests/bin/Debug/net10.0/Database/Migrations/021_staff_sessions.sql

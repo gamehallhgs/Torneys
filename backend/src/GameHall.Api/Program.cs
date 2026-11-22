@@ -11,10 +11,12 @@ using GameHall.Api.Modules.Auth;
 using GameHall.Api.Modules.Legal;
 using GameHall.Api.Modules.Me;
 using GameHall.Api.Modules.Notifications;
+using GameHall.Api.Modules.Staff;
 using GameHall.Api.Modules.Games;
 using GameHall.Api.Modules.Geo;
 using GameHall.Api.Modules.Teams;
 using GameHall.Api.Modules.Tournaments;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
@@ -30,6 +32,7 @@ builder.Services.Configure<SecurityOptions>(builder.Configuration.GetSection(Sec
 builder.Services.Configure<SmtpOptions>(builder.Configuration.GetSection(SmtpOptions.Section));
 builder.Services.Configure<PushOptions>(builder.Configuration.GetSection(PushOptions.Section));
 builder.Services.Configure<LegalOptions>(builder.Configuration.GetSection(LegalOptions.Section));
+builder.Services.Configure<StaffOptions>(builder.Configuration.GetSection(StaffOptions.Section));
 
 var jwt = builder.Configuration.GetSection(JwtOptions.Section).Get<JwtOptions>() ?? new JwtOptions();
 var security = builder.Configuration.GetSection(SecurityOptions.Section).Get<SecurityOptions>() ?? new SecurityOptions();
@@ -50,9 +53,21 @@ if (security.Pepper.Length < 16)
     throw new InvalidOperationException("Security:Pepper tem de ter pelo menos 16 caracteres.");
 }
 
+if (security.StaffMfaKey.Length < 32)
+{
+    throw new InvalidOperationException("Security:StaffMfaKey tem de ter pelo menos 32 caracteres.");
+}
+
+var passkeyRp = builder.Configuration.GetSection("Staff:Passkeys:RpId").Value ?? "localhost";
+if (builder.Environment.IsProduction() && passkeyRp.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+{
+    throw new InvalidOperationException("Staff:Passkeys:RpId não pode ser «localhost» em produção (tem de ser o domínio do painel).");
+}
+
 if (builder.Environment.IsProduction() &&
     (jwt.SigningKey.Contains("dev-only", StringComparison.OrdinalIgnoreCase) ||
-     security.Pepper.Contains("dev-only", StringComparison.OrdinalIgnoreCase)))
+     security.Pepper.Contains("dev-only", StringComparison.OrdinalIgnoreCase) ||
+     security.StaffMfaKey.Contains("dev-only", StringComparison.OrdinalIgnoreCase)))
 {
     throw new InvalidOperationException("Em produção não podes usar os segredos de desenvolvimento (\"dev-only\").");
 }
@@ -71,6 +86,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddTransient<Migrator>();
 builder.Services
     .AddAuthModule()
+    .AddStaffModule(builder.Configuration)
     .AddLegalModule()
     .AddTournamentsModule()
     .AddGamesModule()
@@ -112,7 +128,9 @@ builder.Services
             NameClaimType = "sub",
             RoleClaimType = "role"
         };
-    });
+    })
+    // Segunda porta, só para o staff: cookie de sessão opaco validado na base de dados (ver Modules/Staff).
+    .AddScheme<AuthenticationSchemeOptions, StaffSessionHandler>(StaffSessionService.Scheme, _ => { });
 
 builder.Services.AddAuthorizationBuilder()
     // Por defeito, TODOS os endpoints exigem sessão E termos em dia. As exceções (login, registo,
@@ -122,7 +140,37 @@ builder.Services.AddAuthorizationBuilder()
         .RequireClaim("legal_ok", "true")
         .Build())
     .AddPolicy("Authenticated", p => p.RequireAuthenticatedUser())
-    .AddPolicy("Admin", p => p.RequireAuthenticatedUser().RequireClaim("role", "Admin"));
+    // Rotas do staff: só o cookie de sessão do staff (nunca o JWT dos jogadores).
+    .AddPolicy(StaffSessionService.Policy, p => p
+        .AddAuthenticationSchemes(StaffSessionService.Scheme)
+        .RequireAuthenticatedUser())
+    // Sessão de staff com a password feita mas o MFA por fazer (só as rotas de MFA).
+    .AddPolicy(StaffSessionService.PolicyPending, p => p
+        .AddAuthenticationSchemes(StaffSessionService.Scheme)
+        .RequireAuthenticatedUser()
+        .RequireClaim(StaffSessionService.ClaimState, "pending_mfa"))
+    // Sessão de staff com MFA feito: qualquer papel. As três seguintes restringem ao papel (sempre com MFA feito).
+    .AddPolicy(StaffSessionService.PolicyAny, p => p
+        .AddAuthenticationSchemes(StaffSessionService.Scheme)
+        .RequireAuthenticatedUser()
+        .RequireClaim(StaffSessionService.ClaimState, "active")
+        .RequireClaim(StaffSessionService.ClaimRole, "admin", "manager", "referee"))
+    .AddPolicy(StaffSessionService.PolicyAdmin, p => p
+        .AddAuthenticationSchemes(StaffSessionService.Scheme)
+        .RequireAuthenticatedUser()
+        .RequireClaim(StaffSessionService.ClaimState, "active")
+        .RequireClaim(StaffSessionService.ClaimRole, "admin"))
+    .AddPolicy(StaffSessionService.PolicyManager, p => p
+        .AddAuthenticationSchemes(StaffSessionService.Scheme)
+        .RequireAuthenticatedUser()
+        .RequireClaim(StaffSessionService.ClaimState, "active")
+        .RequireClaim(StaffSessionService.ClaimRole, "manager"))
+    .AddPolicy(StaffSessionService.PolicyReferee, p => p
+        .AddAuthenticationSchemes(StaffSessionService.Scheme)
+        .RequireAuthenticatedUser()
+        .RequireClaim(StaffSessionService.ClaimState, "active")
+        .RequireClaim(StaffSessionService.ClaimRole, "referee"));
+// (A política "Admin" baseada em users.role foi removida na fase 10a: o staff vive em staff_users, com sessão própria.)
 
 builder.Services.AddRateLimiter(o =>
 {
@@ -173,6 +221,9 @@ builder.Services.AddRateLimiter(o =>
 });
 
 builder.Services.AddProblemDetails();
+
+// Descrição OpenAPI da API (JSON). Só é publicada em Development: serve para gerar os tipos do painel (make web-types).
+builder.Services.AddOpenApi();
 
 // CORS só em Development: permite correr a app Flutter no browser (flutter run -d chrome) contra a API local.
 // Em produção não existe CORS (a app móvel não precisa).
@@ -245,6 +296,12 @@ app.MapGet("/health/ready", async (NpgsqlDataSource db, CancellationToken ct) =>
 }).AllowAnonymous();
 
 app.MapModules();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi().AllowAnonymous();   // /openapi/v1.json
+    app.MapDevPasskeyPage();   // só para testar passkeys à mão antes do painel existir (fase 11)
+}
 
 app.Run();
 

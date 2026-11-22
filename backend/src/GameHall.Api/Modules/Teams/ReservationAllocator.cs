@@ -28,7 +28,7 @@ public static class ReservationAllocator
             """
             SELECT status, max_teams,
                    (SELECT count(*)::int FROM teams x WHERE x.tournament_id = @T AND x.reserved_at IS NOT NULL) AS reserved
-            FROM tournaments WHERE id = @T
+            FROM tournaments WHERE id = @T AND suspended_at IS NULL
             """,
             new { T = tournamentId }, tx);
 

@@ -36,6 +36,7 @@ services:
       ConnectionStrings__Default: "Host=postgres;Port=5432;Database=gamehall;Username=gamehall;Password=${POSTGRES_PASSWORD}"
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?obrigatório}
       Security__Pepper: ${PASSWORD_PEPPER:?obrigatório}
+      Security__StaffMfaKey: ${STAFF_MFA_KEY:?obrigatório}
       Security__TrustProxyHeaders: "true"     # a API só é alcançável através do Caddy
       Security__CheckPwnedPasswords: "true"
       Smtp__Host: ${SMTP_HOST:?obrigatório}

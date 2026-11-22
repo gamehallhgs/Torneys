@@ -18,6 +18,20 @@ public sealed class SecurityOptions
 
     /// <summary>Segredo do servidor usado para "temperar" palavras-passe e assinar códigos/IPs (HMAC).</summary>
     public string Pepper { get; set; } = "";
+
+    /// <summary>Versão do pepper atual. Guardada nos hashes do staff para permitir rodar o pepper sem perder logins.</summary>
+    public int PepperVersion { get; set; } = 1;
+
+    /// <summary>Peppers antigos por versão (ex.: "1": "segredo-antigo"). Os hashes do staff com versão antiga continuam a validar e são refeitos no login.</summary>
+    public Dictionary<string, string> OldPeppers { get; set; } = new();
+    /// <summary>
+    /// Chave PRÓPRIA do MFA do staff (separada do pepper): cifra os segredos TOTP (AES-GCM) e assina os códigos de
+    /// recuperação e de email. Se mudar, os TOTP já registados deixam de funcionar (é preciso `make staff-reset-mfa`).
+    /// </summary>
+    public string StaffMfaKey { get; set; } = "";
+
+    /// <summary>Erros de MFA numa sessão antes de ela ser terminada (e a conta bloqueada LockoutMinutes).</summary>
+    public int MfaMaxFailures { get; set; } = 5;
     public bool CheckPwnedPasswords { get; set; } = true;
     public bool TrustProxyHeaders { get; set; } = false;
     public int MinimumAge { get; set; } = 13;
@@ -26,6 +40,29 @@ public sealed class SecurityOptions
     public int EmailCodeMinutes { get; set; } = 15;
     public int EmailCodeMaxAttempts { get; set; } = 5;
     public int EmailResendSeconds { get; set; } = 60;
+}
+
+public sealed class StaffOptions
+{
+    public const string Section = "Staff";
+
+    /// <summary>Origens do painel (ex.: https://gestao.gamehall.pt). Pedidos de escrita ao staff sem uma destas origens são recusados.</summary>
+    public string[] AllowedOrigins { get; set; } = [];
+
+    public PasskeyOptions Passkeys { get; set; } = new();
+}
+
+/// <summary>
+/// Passkeys (WebAuthn). <c>RpId</c> é o domínio a que as passkeys ficam presas: em produção TEM de ser
+/// <c>gestao.gamehall.pt</c> (mudá-lo depois invalida todas as passkeys registadas). Em desenvolvimento usa-se
+/// <c>localhost</c>, e as passkeys registadas aí são descartáveis.
+/// </summary>
+public sealed class PasskeyOptions
+{
+    public string RpId { get; set; } = "localhost";
+    public string RpName { get; set; } = "GameHall Gestão";
+    public string[] Origins { get; set; } = [];
+    public int MaxPerAccount { get; set; } = 5;
 }
 
 public sealed class SmtpOptions

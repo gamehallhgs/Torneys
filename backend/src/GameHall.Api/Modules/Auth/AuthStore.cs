@@ -23,6 +23,18 @@ public sealed class AuthStore(NpgsqlDataSource db)
             new { Email = email }, cancellationToken: ct));
     }
 
+    /// <summary>
+    /// Nome do membro do staff (admin, gestor ou árbitro, em qualquer estado) com este email, ou null.
+    /// O registo de jogador trata um email de staff como «email já existe» (o email é único entre as duas tabelas).
+    /// </summary>
+    public async Task<string?> FindStaffDisplayNameByEmailAsync(string email, CancellationToken ct)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        return await conn.QuerySingleOrDefaultAsync<string?>(new CommandDefinition(
+            "SELECT display_name FROM staff_users WHERE email = @Email",
+            new { Email = email }, cancellationToken: ct));
+    }
+
     public async Task<User?> FindUserByIdAsync(Guid id, CancellationToken ct)
     {
         await using var conn = await db.OpenConnectionAsync(ct);

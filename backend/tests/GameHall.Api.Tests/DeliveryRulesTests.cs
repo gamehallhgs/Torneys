@@ -16,16 +16,16 @@ public class DeliveryRulesTests
             new[]
             {
                 "team_invite", "join_request", "team_confirmed", "slot_reserved", "reservation_expiring",
-                "reservation_expired", "game_starting", "game_changed"
+                "reservation_expired", "game_starting", "game_changed", "tournament_suspended", "tournament_resumed", "tournament_cancelled"
             },
             NotificationTypes.PushTypes);
     }
 
     [Fact]
-    public void Email_is_expiring_confirmed_and_slot_reserved()
+    public void Email_is_expiring_confirmed_slot_reserved_and_tournament_suspension()
     {
         Assert.Equivalent(
-            new[] { "reservation_expiring", "team_confirmed", "slot_reserved" },
+            new[] { "reservation_expiring", "team_confirmed", "slot_reserved", "tournament_suspended", "tournament_resumed", "tournament_cancelled" },
             NotificationTypes.EmailTypes);
     }
 

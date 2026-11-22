@@ -140,6 +140,17 @@ public sealed class AuthService(
             return null;
         }
 
+        // O email também é único entre jogadores e staff: um email de staff responde como «já existe»
+        // (mesma resposta HTTP, mesmo email de aviso ao dono). Se o staff aparecer entre esta verificação
+        // e o INSERT, a base de dados recusa (email_registry) e o caso EmailTaken mais abaixo trata-o igual.
+        var staffName = await store.FindStaffDisplayNameByEmailAsync(emailNorm!, ct);
+        if (staffName is not null)
+        {
+            var (staffSubject, staffBody) = EmailTemplates.AlreadyRegistered(staffName);
+            await TrySendAsync(emailNorm!, staffSubject, staffBody, ct);
+            return null;
+        }
+
         var user = new User
         {
             Id = Guid.NewGuid(),

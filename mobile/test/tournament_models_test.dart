@@ -144,4 +144,27 @@ void main() {
     expect(Fmt.dateRange(DateTime(2026, 11, 5), DateTime(2026, 11, 7)), '5 nov – 7 nov 2026');
     expect(Fmt.parseDate('2026-11-05T10:00:00Z'), DateTime(2026, 11, 5));
   });
+
+  group('torneio suspenso (12c-2)', () {
+    test('lê suspended e o motivo; sem o campo (servidor antigo) não está suspenso', () {
+      final old = TournamentSummary.fromJson(summaryJson());
+      expect(old.suspended, isFalse);
+      expect(old.suspensionReason, isNull);
+
+      final j = summaryJson(confirmed: 16, reserved: 0)
+        ..['suspended'] = true
+        ..['suspensionReason'] = 'Pavilhão fechado';
+      final t = TournamentSummary.fromJson(j);
+      expect(t.suspended, isTrue);
+      expect(t.suspensionReason, 'Pavilhão fechado');
+      expect(t.showFullFlag, isFalse); // lotado não se mostra num torneio suspenso
+    });
+
+    test('etiqueta «Suspenso» sobrepõe-se ao estado e há mensagem para o motivo', () {
+      expect(TournamentLabels.statusOf('registration_open', suspended: true), 'Suspenso');
+      expect(TournamentLabels.statusOf('ongoing'), 'A decorrer');
+      expect(TournamentLabels.statusOf('cancelled'), 'Cancelado');
+      expect(TournamentLabels.ineligible('tournament_suspended', minAge: 18), contains('suspenso'));
+    });
+  });
 }

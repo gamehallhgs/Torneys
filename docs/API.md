@@ -175,6 +175,7 @@ Vocabulário: equipa **privada** = não aceita pedidos de entrada (só convites)
 - Bloqueios no código: sempre **primeiro o torneio, depois a equipa** (evita deadlocks). Toda a atribuição de vagas passa por `ReservationAllocator` com o torneio bloqueado.
 - **Criar equipas** continua ilimitado enquanto as inscrições estão abertas; só deixa de ser possível quando as confirmadas ocupam todas as vagas (`tournament_full`), caso em que as equipas sem vaga são eliminadas (as de demonstração nunca). Com todas as vagas só *reservadas*, criar equipas é possível: ficam na fila se fecharem.
 - `teamsRegistered` (criadas), `teamsConfirmed` (todas pagas) e `isFull` (= todas as vagas reservadas ou confirmadas, sem vaga livre agora: etiqueta **Reservado** ou **Lotado**) e `isSoldOut` (= todas confirmadas: etiqueta **Lotado**) na lista e no detalhe.
+- `suspended` e `suspensionReason` (fase 12c-2): torneio suspenso pela organização (o `status` é o estado real). Sem equipas novas nem pedidos; os erros passam a ser `tournament_suspended` (409).
 - Para testar: `make team-sim ACTION=ready|expire|release|full|status TEAM="Nome" TORNEIO="parte do nome"` e `make pay-sim TEAM="Nome"` (Windows: `.\scripts\dev.ps1 team-sim ...`, ver `Makefile`). O futuro módulo de pagamentos só tem de substituir o corpo de `TeamService.PayAsync`.
 - No fecho das inscrições continuam a ser removidas as equipas abaixo do mínimo de jogadores. As equipas em `forming`/`queued` acima do mínimo ficam por decidir (ver `docs/FUTURO.md`).
 

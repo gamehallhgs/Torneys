@@ -1,3 +1,6 @@
+using Fido2NetLib;
+using GameHall.Api.Common;
+using Microsoft.Extensions.Options;
 using GameHall.Api.Infrastructure.Email;
 using GameHall.Api.Infrastructure.Push;
 using GameHall.Api.Infrastructure.Security;
@@ -7,6 +10,7 @@ using GameHall.Api.Modules.Geo;
 using GameHall.Api.Modules.Legal;
 using GameHall.Api.Modules.Me;
 using GameHall.Api.Modules.Notifications;
+using GameHall.Api.Modules.Staff;
 using GameHall.Api.Modules.Teams;
 using GameHall.Api.Modules.Tournaments;
 using GameHall.Api.Modules.Voting;
@@ -28,6 +32,42 @@ public static class ModuleRegistration
         s.AddSingleton<TokenService>();
         s.AddSingleton<IEmailSender, SmtpEmailSender>();
         s.AddScoped<AuthService>();
+        return s;
+    }
+
+    public static IServiceCollection AddStaffModule(this IServiceCollection s, IConfiguration config)
+    {
+        s.AddSingleton<StaffPasswordHasher>();
+        s.AddSingleton(sp => new SecretBox(sp.GetRequiredService<IOptions<SecurityOptions>>().Value.StaffMfaKey));
+        s.AddSingleton<StaffStore>();
+        s.AddFido2(o =>
+        {
+            // Lido aqui para não depender da ordem dos serviços: Staff:Passkeys (ver PasskeyOptions).
+            var p = config.GetSection(StaffOptions.Section).GetSection("Passkeys").Get<PasskeyOptions>() ?? new PasskeyOptions();
+            o.ServerDomain = p.RpId;
+            o.ServerName = p.RpName;
+            o.Origins = new HashSet<string>(p.Origins);
+        });
+        s.AddScoped<IWebAuthn, Fido2WebAuthn>(); // IFido2 é scoped: quem o consome não pode ser singleton
+        s.AddSingleton<StaffMfaStore>();
+        s.AddScoped<StaffPasskeyService>();
+        s.AddSingleton<StaffAudit>();
+        s.AddSingleton<StaffMfaService>();
+        s.AddSingleton<StaffSettingsProvider>();
+        s.AddSingleton<StaffSessionService>();
+        s.AddScoped<StaffAuthService>();
+        // Pedidos com aprovação por dois admins (12a). O serviço é scoped por segurança de tempos de vida; as ações não têm estado.
+        s.AddSingleton<IStaffRequestAction, MfaResetAction>();
+        s.AddSingleton<IStaffRequestAction, AdminDisableAction>();
+        s.AddSingleton<IStaffRequestAction, ManagerTransferAction>();
+        s.AddSingleton<IStaffRequestAction, ClubSuspendAction>();
+        s.AddSingleton<IStaffRequestAction, ClubReactivateAction>();
+        s.AddSingleton<IStaffRequestAction, TournamentSuspendAction>();
+        s.AddSingleton<IStaffRequestAction, TournamentResumeAction>();
+        s.AddSingleton<IStaffRequestAction, TournamentCancelAction>();
+        s.AddSingleton<StaffInvitationMailer>();
+        s.AddScoped<StaffRequestService>();
+        s.AddScoped<ClubAdminService>();
         return s;
     }
 
@@ -83,6 +123,7 @@ public static class ModuleRegistration
     {
         app.MapLegalEndpoints();
         app.MapAuthEndpoints();
+        app.MapStaffEndpoints();
         app.MapMeEndpoints();
         app.MapUsernameEndpoints();
         app.MapTournamentEndpoints();

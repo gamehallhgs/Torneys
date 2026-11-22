@@ -36,4 +36,15 @@ public static class TeamEmails
 
         Abre a app GameHall Torneios para ver os detalhes.
         """);
+
+    /// <summary>Email de aviso de torneio suspenso ou retomado (o mesmo texto que a app mostra).</summary>
+    public static (string Subject, string Body) FromTournamentNotice(string playerName, string title, string tournamentName, string message) => (
+        $"{title}: {tournamentName}",
+        $"""
+        Olá {playerName},
+
+        {message}
+
+        Abre a app GameHall Torneios para ver os detalhes.
+        """);
 }

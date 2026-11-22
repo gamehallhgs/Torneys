@@ -105,6 +105,9 @@ void main() {
         'voting_results',
         'game_starting',
         'game_changed',
+        'tournament_suspended',
+        'tournament_resumed',
+        'tournament_cancelled',
       ]) {
         final n = AppNotification.fromJson(infoJson(t));
         expect(AppNotification.infoTypes.contains(n.type), isTrue, reason: t);

@@ -1,5 +1,5 @@
 # Atalhos para Linux/macOS. No Windows usa:  .\scripts\dev.ps1 <comando>
-.PHONY: help setup up down logs reset test test-integration api-logs seed seed-remove pay-sim invite-sim team-sim voting-sim fix-genders
+.PHONY: help setup up down logs reset test test-integration api-logs seed seed-remove pay-sim invite-sim team-sim voting-sim fix-genders admin-create staff-reset-mfa admin-min-methods web-lint web-test web-build web-install web-types
 
 help:
 	@echo "make setup  - cria o ficheiro .env a partir de .env.example (se não existir)"
@@ -7,6 +7,12 @@ help:
 	@echo "make down   - pára tudo (mantém os dados)"
 	@echo "make reset  - pára tudo E APAGA a base de dados"
 	@echo "make logs   - mostra os logs da API"
+	@echo "make admin-create EMAIL=eu@exemplo.pt - cria o link (1 h) do PRIMEIRO admin; só funciona se ainda não existir nenhum"
+	@echo "make staff-reset-mfa EMAIL=pessoa@exemplo.pt - EMERGÊNCIA: repõe o MFA de uma conta de staff (termina as sessões)"
+	@echo "make admin-min-methods N=2 - métodos de MFA que cada admin precisa para entrar (1 = só TOTP; 2 = passkey + TOTP)"
+	@echo "make web-lint | web-test | web-build - verificações do painel (React) numa imagem Node; não precisas de Node instalado"
+	@echo "make web-install - reinstala as dependências do painel (depois de alterar o package.json) e reinicia-o"
+	@echo "make web-types   - gera web-admin/src/api/schema.d.ts a partir do OpenAPI da API (a API tem de estar a correr)"
 	@echo "make seed        - cria torneios de DEMONSTRAÇÃO (marcados is_demo)"
 	@echo "make voting-sim  - testa a votação com a tua conta (ver backend/seed/dev_voting.sql)"
 	@echo "make seed-remove - apaga SÓ os dados de demonstração"
@@ -70,3 +76,37 @@ voting-sim:
 invite-sim:
 	@test -n "$(TEAM)" -a -n "$(EMAIL)" || (echo 'Uso: make invite-sim TEAM="Nome da equipa" TORNEIO="parte do nome do torneio" EMAIL=eu@exemplo.pt' && exit 1)
 	docker compose exec -T postgres psql -U gamehall -d gamehall -v ON_ERROR_STOP=1 -v team="$(TEAM)" -v email="$(EMAIL)" -v tournament="$(TORNEIO)" < backend/seed/dev_invite.sql
+
+admin-create:
+	@test -n "$(EMAIL)" || (echo 'Uso: make admin-create EMAIL=eu@exemplo.pt' && exit 1)
+	./scripts/admin-create.sh "$(EMAIL)"
+
+staff-reset-mfa:
+	@test -n "$(EMAIL)" || (echo 'Uso: make staff-reset-mfa EMAIL=pessoa@exemplo.pt' && exit 1)
+	./scripts/staff-reset-mfa.sh "$(EMAIL)"
+
+admin-min-methods:
+	@case "$(N)" in 1|2) ;; *) echo 'Uso: make admin-min-methods N=1   ou   N=2'; exit 1;; esac
+	docker compose exec -T postgres psql -U gamehall -d gamehall -v ON_ERROR_STOP=1 \
+	  -c "UPDATE platform_settings SET value = '$(N)' WHERE key = 'staff_admin_min_methods'"
+	@echo "Feito. Vale em até 30 s (a API guarda as definições em cache)."
+
+# --- Painel web (web-admin/). As verificações correm numa imagem Node descartável, com as dependências num volume à parte.
+WEB_RUN = docker run --rm -v "$(CURDIR)/web-admin":/app -v gh-web-check-node-modules:/app/node_modules -w /app node:22-alpine
+
+web-lint:
+	$(WEB_RUN) sh -c "npm ci --no-audit --no-fund && npm run lint"
+
+web-test:
+	$(WEB_RUN) sh -c "npm ci --no-audit --no-fund && npm test"
+
+web-build:
+	$(WEB_RUN) sh -c "npm ci --no-audit --no-fund && npx tsc -b && npx vite build --outDir /tmp/dist --emptyOutDir"
+
+web-install:
+	docker compose exec -T web npm ci
+	docker compose restart web
+
+web-types:
+	docker compose exec -T --user "$$(id -u):$$(id -g)" -e OPENAPI_URL=http://api:8080/openapi/v1.json web npm run types
+	@echo "Gerado: web-admin/src/api/schema.d.ts"

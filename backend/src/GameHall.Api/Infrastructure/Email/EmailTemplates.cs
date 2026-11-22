@@ -53,6 +53,55 @@ public static class EmailTemplates
         Se não foste tu, considera repor a palavra-passe.
         """);
 
+    public static (string Subject, string Body) StaffLoginCode(string name, string code, int minutes) => (
+        "O teu código de acesso ao painel GameHall",
+        $"""
+        Olá {name},
+
+        O teu código de acesso ao painel é: {code}
+
+        O código expira em {minutes} minutos e só pode ser usado uma vez. Se não foste tu a pedi-lo, alguém conhece a tua palavra-passe: altera-a e avisa o teu clube.
+        """);
+
+    public static (string Subject, string Body) StaffRequestOpened(string adminName, string requesterName, string action, string reason, int hours) => (
+        "Pedido por aprovar no painel GameHall",
+        $"""
+        Olá {adminName},
+
+        {requesterName} pediu para {action}.
+
+        Motivo indicado: {reason}
+
+        Este pedido precisa da aprovação de outro administrador (tu). Abre o painel, confirma a tua identidade e aprova ou rejeita.
+        Expira em {hours} horas. Se não reconheces este pedido, rejeita-o e fala com {requesterName}.
+        """);
+
+    public static (string Subject, string Body) ManagerInvitation(string clubName, string link, int hours) => (
+        $"Convite para gerir o clube {clubName} no GameHall",
+        $"""
+        Olá,
+
+        Foste convidado(a) para ser o gestor do clube {clubName} no painel do GameHall Torneios.
+
+        Abre esta ligação para escolheres o teu nome e a tua palavra-passe e configurares a segurança da conta:
+        {link}
+
+        A ligação é pessoal, só pode ser usada uma vez e expira em {hours} horas. Se não esperavas este convite, ignora esta mensagem.
+        """);
+
+    public static (string Subject, string Body) ManagerTransferInvitation(string clubName, string link, int hours) => (
+        $"A conta de gestor do clube {clubName} foi transferida para ti",
+        $"""
+        Olá,
+
+        A GameHall transferiu para ti a conta de gestor do clube {clubName} no painel do GameHall Torneios.
+
+        Abre esta ligação para escolheres o teu nome e a tua palavra-passe e configurares a segurança da conta:
+        {link}
+
+        A ligação é pessoal, só pode ser usada uma vez e expira em {hours} horas. Se não esperavas este email, ignora-o e avisa a GameHall.
+        """);
+
     public static (string Subject, string Body) AccountDeleted(string name) => (
         "A tua conta foi eliminada",
         $"""

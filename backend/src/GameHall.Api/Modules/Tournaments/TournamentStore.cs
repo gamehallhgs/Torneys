@@ -10,7 +10,7 @@ public sealed class TournamentStore(NpgsqlDataSource db)
     private const string SelectColumns =
         """
         t.id, t.name, t.description, t.organizer_name, t.sport, t.format, t.has_third_place, t.tiebreakers,
-        t.status, t.registration_opens_at, t.registration_closes_at, t.starts_on, t.ends_on,
+        t.status, (t.suspended_at IS NOT NULL) AS suspended, t.suspension_reason, t.registration_opens_at, t.registration_closes_at, t.starts_on, t.ends_on,
         t.location_name, t.district, t.municipality, t.location_address, t.entry_fee_cents, t.min_age, t.max_age, t.gender, t.max_teams,
         t.min_players_per_team, t.max_players_per_team, t.rules_text, t.finished_at, t.voting_window_hours,
         (SELECT count(*)::int FROM teams x WHERE x.tournament_id = t.id) AS teams_registered,

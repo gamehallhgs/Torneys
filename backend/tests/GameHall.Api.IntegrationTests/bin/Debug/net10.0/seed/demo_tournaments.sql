@@ -84,6 +84,22 @@ VALUES
    'Pavilhão Municipal de Braga', 'Av. da Liberdade 100, Braga',
    3000, 13, NULL, 4, 7, 12, true),
 
+  (gen_random_uuid(), 'Taça Inverno Sub-17 (suspensa)',
+   'Inscrições abertas mas SUSPENSO pelos administradores (serve para testar o estado «suspenso»).',
+   'Clube Juventude Demo', 'futsal', 'single_elimination', false,
+   ARRAY['penalties'], 'registration_open',
+   now() - interval '6 days', now() + interval '12 days', current_date + 22, current_date + 23,
+   'Pavilhão Municipal de Braga', 'Av. da Liberdade 100, Braga',
+   3000, 13, 17, 8, 7, 12, true),
+
+  (gen_random_uuid(), 'Liga Fut9 Centro (suspensa)',
+   'A decorrer mas SUSPENSA pelos administradores.',
+   'Federação Demo de Futebol', 'football9', 'league', false,
+   ARRAY['points','head_to_head','goal_difference','goals_for','wins','draw'], 'ongoing',
+   now() - interval '40 days', now() - interval '20 days', current_date - 6, current_date + 40,
+   'Campo Sintético de Coimbra', 'Rua do Estádio 8, Coimbra',
+   7000, 16, NULL, 6, 11, 15, true),
+
   (gen_random_uuid(), 'Rascunho (não aparece na app)',
    'Torneio em rascunho: serve para confirmar que não é público.',
    'Associação Desportiva Demo', 'futsal', 'league', false,
@@ -112,6 +128,8 @@ FROM (VALUES
   ('Liga Fut7 Primavera',           'Coimbra','Coimbra'),
   ('Torneio Fut7 Verão',            'Coimbra','Figueira da Foz'),
   ('Taça Futsal Natal',             'Braga',  'Guimarães'),
+  ('Taça Inverno Sub-17 (suspensa)','Braga',  'Braga'),
+  ('Liga Fut9 Centro (suspensa)',   'Coimbra','Coimbra'),
   ('Rascunho (não aparece na app)', 'Faro',   'Loulé')
 ) AS v(name, district, municipality)
 WHERE t.is_demo AND t.name = v.name;
@@ -143,6 +161,8 @@ WITH counts(tname, cnt) AS (VALUES
   ('Liga Fut7 Primavera',       6),
   ('Torneio Fut7 Verão',        8),
   ('Taça Futsal Natal',         4),
+  ('Taça Inverno Sub-17 (suspensa)', 4),
+  ('Liga Fut9 Centro (suspensa)', 6),
   ('Rascunho (não aparece na app)', 2)
 )
 INSERT INTO teams (id, tournament_id, name, color_hex, is_demo)
@@ -442,6 +462,14 @@ FROM (
 ) x
 WHERE x.rn <= 2;
 
+-- Suspensão de demonstração (fase 12c): precisa de um admin ativo (make admin-create). Sem admin, ficam por suspender.
+UPDATE tournaments t
+SET suspended_at = now() - interval '1 day',
+    suspended_by = (SELECT id FROM staff_users WHERE role = 'admin' AND status = 'active' ORDER BY created_at LIMIT 1),
+    suspension_reason = 'Suspenso para demonstração'
+WHERE t.is_demo AND t.name LIKE '%(suspensa)'
+  AND EXISTS (SELECT 1 FROM staff_users WHERE role = 'admin' AND status = 'active');
+
 COMMIT;
 
 -- Plantel por defeito das equipas de demonstração (formação da modalidade; os primeiros jogadores são titulares).
@@ -460,7 +488,7 @@ WHERE m.team_id = r.team_id AND m.user_id = r.user_id AND t.id = m.team_id AND t
   AND t.is_demo
   AND r.rn <= CASE tr.sport WHEN 'football7' THEN 7 WHEN 'football9' THEN 9 WHEN 'football11' THEN 11 ELSE 5 END;
 
-SELECT status, count(*) AS torneios FROM tournaments WHERE is_demo GROUP BY status ORDER BY status;
+SELECT status, (suspended_at IS NOT NULL) AS suspenso, count(*) AS torneios FROM tournaments WHERE is_demo GROUP BY 1, 2 ORDER BY 1, 2;
 SELECT g.status, count(*) AS jogos FROM games g JOIN tournaments t ON t.id = g.tournament_id WHERE t.is_demo GROUP BY g.status ORDER BY g.status;
 SELECT tr.name AS torneio, tr.max_teams AS vagas, count(*) AS equipas, count(t.confirmed_at) AS confirmadas, count(t.reserved_at) AS vagas_ocupadas
 FROM tournaments tr JOIN teams t ON t.tournament_id = tr.id

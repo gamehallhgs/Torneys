@@ -39,6 +39,7 @@ class TeamLabels {
         'team_not_joinable' => 'Esta equipa já não aceita pedidos.',
         'already_member' => 'Já fazes parte desta equipa.',
         'registration_closed' => 'As inscrições não estão abertas.',
+        'tournament_suspended' => 'Este torneio está suspenso pela organização.',
         'already_in_team' => 'Já estás noutra equipa deste torneio.',
         'age_too_young' => 'Não tens a idade mínima para este torneio.',
         'age_too_old' => 'Ultrapassas a idade máxima deste torneio.',

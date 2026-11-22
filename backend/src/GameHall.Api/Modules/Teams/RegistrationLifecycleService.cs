@@ -16,7 +16,7 @@ public sealed class RegistrationLifecycleService(
         WITH closing AS (
             UPDATE tournaments
             SET status = 'registration_closed', updated_at = now()
-            WHERE status = 'registration_open' AND registration_closes_at <= now()
+            WHERE status = 'registration_open' AND suspended_at IS NULL AND registration_closes_at <= now()
             RETURNING id, name
         ),
         notified AS (

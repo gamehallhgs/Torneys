@@ -98,7 +98,7 @@ public static class TournamentEndpoints
             var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
             var age = AgeCalculator.AgeOn(user.BirthDate, today);
             var reason = TournamentRules.WhyCannotCreateTeam(
-                row.Status, row.TeamsConfirmed, row.MaxTeams, row.MinAge, row.MaxAge, age, row.Gender, user.Gender);
+                row.Suspended ? "suspended" : row.Status, row.TeamsConfirmed, row.MaxTeams, row.MinAge, row.MaxAge, age, row.Gender, user.Gender);
 
             // Penalizado por não ter pago a tempo: não entra em nenhuma equipa deste torneio durante 15 minutos.
             if (reason is null && await store.IsPenalizedAsync(id, user.Id, clock.GetUtcNow().UtcDateTime, ct))
@@ -135,5 +135,6 @@ public static class TournamentEndpoints
         r.Id, r.Name, r.OrganizerName, r.Sport, r.Format, r.Status, r.StartsOn, r.EndsOn,
         r.LocationName, r.District, r.Municipality, r.EntryFeeCents, r.TeamsRegistered, r.MaxTeams, r.MinAge, r.MaxAge,
         TournamentRules.AgeLabel(r.MinAge, r.MaxAge), r.RegistrationClosesAt,
-        r.TeamsConfirmed, r.TeamsReserved >= r.MaxTeams, r.TeamsConfirmed >= r.MaxTeams, r.Gender);
+        r.TeamsConfirmed, r.TeamsReserved >= r.MaxTeams, r.TeamsConfirmed >= r.MaxTeams, r.Gender,
+        r.Suspended, r.Suspended ? r.SuspensionReason : null);
 }

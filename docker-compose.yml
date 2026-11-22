@@ -42,8 +42,27 @@ services:
       ConnectionStrings__Default: "Host=postgres;Port=5432;Database=gamehall;Username=gamehall;Password=${POSTGRES_PASSWORD}"
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?Define JWT_SIGNING_KEY no ficheiro .env}
       Security__Pepper: ${PASSWORD_PEPPER:?Define PASSWORD_PEPPER no ficheiro .env}
+      Security__StaffMfaKey: ${STAFF_MFA_KEY:-dev-only-staff-mfa-key-change-me-0123456789abcdef}
       Smtp__Host: mailhog
       Smtp__Port: "1025"
 
+  # Painel de gestão (React + Vite, desenvolvimento). http://localhost:5173
+  # O Vite reencaminha /api e /health para a API, por isso o browser vê tudo na mesma origem.
+  web:
+    build:
+      context: ./web-admin
+      dockerfile: Dockerfile.dev
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "5173:5173"
+    environment:
+      API_PROXY_TARGET: http://api:8080
+    volumes:
+      - ./web-admin:/app
+      - web_node_modules:/app/node_modules
+
 volumes:
   pgdata:
+  web_node_modules:

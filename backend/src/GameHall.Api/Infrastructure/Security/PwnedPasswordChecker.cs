@@ -9,18 +9,22 @@ namespace GameHall.Api.Infrastructure.Security;
 /// <summary>
 /// Verifica se a palavra-passe aparece em fugas de dados conhecidas (serviço "Have I Been Pwned").
 /// Usa k-anonymity: só os 5 primeiros caracteres do hash SHA-1 saem do servidor; a palavra-passe nunca.
-/// Se o serviço estiver indisponível, deixa passar (não bloqueia registos por falha de terceiros).
+/// Para jogadores, se o serviço estiver indisponível, deixa passar (<see cref="IsPwnedAsync"/>).
+/// Para o staff, <see cref="CheckAsync"/> distingue «indisponível», para bloquear nesse caso.
 /// </summary>
 public sealed class PwnedPasswordChecker(
     HttpClient http,
     IOptions<SecurityOptions> options,
     ILogger<PwnedPasswordChecker> log)
 {
-    public async Task<bool> IsPwnedAsync(string password, CancellationToken ct)
+    public async Task<bool> IsPwnedAsync(string password, CancellationToken ct) =>
+        await CheckAsync(password, ct) == PwnedStatus.Pwned;
+
+    public async Task<PwnedStatus> CheckAsync(string password, CancellationToken ct)
     {
         if (!options.Value.CheckPwnedPasswords)
         {
-            return false;
+            return PwnedStatus.Clean;
         }
 
         try
@@ -34,7 +38,7 @@ public sealed class PwnedPasswordChecker(
             using var response = await http.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode)
             {
-                return false;
+                return PwnedStatus.Unavailable;
             }
 
             var body = await response.Content.ReadAsStringAsync(ct);
@@ -46,21 +50,28 @@ public sealed class PwnedPasswordChecker(
                     int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var count) &&
                     count > 0)
                 {
-                    return true;
+                    return PwnedStatus.Pwned;
                 }
             }
 
-            return false;
+            return PwnedStatus.Clean;
         }
         catch (HttpRequestException ex)
         {
             log.LogWarning(ex, "Serviço de verificação de palavras-passe indisponível.");
-            return false;
+            return PwnedStatus.Unavailable;
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
         {
             log.LogWarning("Timeout na verificação de palavras-passe.");
-            return false;
+            return PwnedStatus.Unavailable;
         }
     }
+}
+
+public enum PwnedStatus
+{
+    Clean,
+    Pwned,
+    Unavailable
 }

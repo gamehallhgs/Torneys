@@ -71,6 +71,20 @@ public class DeliveryTests : DbTest
     }
 
     [PgFact]
+    public async Task Tournament_suspension_notices_go_by_push_and_email()
+    {
+        var (u, _, t) = await PlayerWithDeviceAsync();
+        await Seed.NotificationAsync(Src, u, "tournament_suspended", InfoJson(t, "Torneio suspenso", "Foi suspenso."));
+        var push = new RecordingPush();
+
+        var run = await Dispatcher(push).RunOnceAsync();
+
+        Assert.Equal((1, 1), run);
+        Assert.Single(push.Sent);
+        Assert.Contains(Email.Sent, m => m.Subject.Contains("Torneio suspenso") && m.Body.Contains("Foi suspenso."));
+    }
+
+    [PgFact]
     public async Task Types_outside_the_push_list_are_never_pushed()
     {
         var (u, team, _) = await PlayerWithDeviceAsync();

@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+/* Cores em variáveis (convenção do shadcn/ui): trocar o tema é mudar só estes valores. */
+:root {
+  --background: #ffffff;
+  --foreground: #14142b;
+  --muted-foreground: #5b5b78;
+  --primary: #111142;            /* cor principal da GameHall */
+  --primary-foreground: #ffffff;
+  --border: #dcdeee;
+  --ring: #3b3bb5;
+  --destructive: #c0392b;
+  /* degradê subtil: a página não fica 100% uniforme */
+  --page-gradient: linear-gradient(160deg, #ffffff 0%, #f1f2fb 55%, #e4e6f6 100%);
+  color-scheme: light;
+}
+
+/* Escuro: escolhido no botão do painel (data-theme="dark")... */
+:root[data-theme="dark"] {
+  --background: #0b0b2e;
+  --foreground: #f1f1fb;
+  --muted-foreground: #a9a9cc;
+  --primary: #ffffff;           /* em fundo escuro o botão principal inverte */
+  --primary-foreground: #111142;
+  --border: #2a2a63;
+  --ring: #8c8cf0;
+  --destructive: #ef6a5b;
+  --page-gradient: linear-gradient(160deg, #1a1a66 0%, #111142 50%, #0a0a2b 100%);
+  color-scheme: dark;
+}
+
+/* ...ou, sem escolha, o tema do sistema. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+    --background: #0b0b2e;
+    --foreground: #f1f1fb;
+    --muted-foreground: #a9a9cc;
+    --primary: #ffffff;           /* em fundo escuro o botão principal inverte */
+    --primary-foreground: #111142;
+    --border: #2a2a63;
+    --ring: #8c8cf0;
+    --destructive: #ef6a5b;
+    --page-gradient: linear-gradient(160deg, #1a1a66 0%, #111142 50%, #0a0a2b 100%);
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+}
+
+body {
+  min-height: 100vh;
+  background: var(--background) var(--page-gradient) fixed;
+  color: var(--foreground);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}

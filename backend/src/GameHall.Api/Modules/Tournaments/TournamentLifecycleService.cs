@@ -18,7 +18,7 @@ public sealed class TournamentLifecycleService(
         WITH started AS (
             UPDATE tournaments t
             SET status = 'ongoing', updated_at = now()
-            WHERE t.status = 'registration_closed'
+            WHERE t.status = 'registration_closed' AND t.suspended_at IS NULL
               AND EXISTS (SELECT 1 FROM games g
                           WHERE g.tournament_id = t.id AND g.status <> 'cancelled'
                             AND (g.status IN ('running', 'finished') OR g.scheduled_at <= now()))
@@ -31,7 +31,7 @@ public sealed class TournamentLifecycleService(
                     (SELECT max(g.updated_at) FROM games g WHERE g.tournament_id = t.id AND g.status = 'finished'), now()),
                 voting_window_hours = COALESCE(
                     (SELECT value::int FROM platform_settings WHERE key = 'voting_window_hours'), 6)
-            WHERE t.status = 'ongoing'
+            WHERE t.status = 'ongoing' AND t.suspended_at IS NULL
               AND EXISTS (SELECT 1 FROM games g WHERE g.tournament_id = t.id AND g.status = 'finished')
               AND NOT EXISTS (SELECT 1 FROM games g
                               WHERE g.tournament_id = t.id AND g.status IN ('scheduled', 'running', 'postponed'))

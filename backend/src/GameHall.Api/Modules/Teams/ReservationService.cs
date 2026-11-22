@@ -31,7 +31,7 @@ public sealed class ReservationService(NpgsqlDataSource db, TimeProvider clock, 
         var status = await conn.QuerySingleOrDefaultAsync<string?>(new CommandDefinition(
             """
             SELECT status FROM tournaments
-            WHERE id = @T AND status IN ('registration_open', 'registration_closed')
+            WHERE id = @T AND status IN ('registration_open', 'registration_closed') AND suspended_at IS NULL
             FOR UPDATE
             """,
             new { T = tournamentId }, tx, cancellationToken: ct));
@@ -189,7 +189,7 @@ public sealed class ReservationService(NpgsqlDataSource db, TimeProvider clock, 
             ids = (await conn.QueryAsync<Guid>(new CommandDefinition(
                 """
                 SELECT tr.id FROM tournaments tr
-                WHERE tr.status IN ('registration_open', 'registration_closed')
+                WHERE tr.status IN ('registration_open', 'registration_closed') AND tr.suspended_at IS NULL
                   AND (
                     EXISTS (SELECT 1 FROM teams t WHERE t.tournament_id = tr.id AND NOT t.is_demo
                             AND t.reserved_at IS NOT NULL AND t.confirmed_at IS NULL AND t.reservation_expires_at <= @Now)

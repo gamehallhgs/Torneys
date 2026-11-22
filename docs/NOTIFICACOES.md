@@ -1,7 +1,7 @@
 # GameHall Torneios — Notificações
 
 Estado: ✅ feito · — não se aplica. Canais: **App** (central/sino), **Push** (telemóvel), **Email**.
-Regra: **push** só nos eventos essenciais (e o utilizador tem um interruptor geral no Perfil); **email** só em quatro; **votação** só na app.
+Regra: **push** só nos eventos essenciais (e o utilizador tem um interruptor geral no Perfil); **email** só nos avisos marcados na tabela; **votação** só na app.
 
 | Evento | Quem recebe | App | Push | Email |
 |---|---|---|---|---|
@@ -18,6 +18,9 @@ Regra: **push** só nos eventos essenciais (e o utilizador tem um interruptor ge
 | Entrou alguém com o código | Líder | ✅ | — | — |
 | **Jogo a começar** (30 min antes) | Jogadores das duas equipas | ✅ | ✅ | — |
 | **Jogo marcado / alterado / adiado / cancelado** | Jogadores das duas equipas | ✅ | ✅ | — |
+| **Torneio suspenso** (com o motivo) | Jogadores com equipa no torneio (não demo) | ✅ | ✅ | ✅ |
+| **Torneio cancelado** (com o motivo; reembolso registado se já pagaram) | Jogadores com equipa no torneio (não demo) | ✅ | ✅ | ✅ |
+| **Torneio retomado** (com o novo prazo, se houver) | Jogadores com equipa no torneio (não demo) | ✅ | ✅ | ✅ |
 | **Votação aberta** | Quem participou no torneio | ✅ | — | — |
 | **Segunda ronda - Votação aberta** | Quem participou no torneio | ✅ | — | — |
 | **Resultados da votação** (com os vencedores) | Participantes e quem votou | ✅ | — | — |
@@ -49,4 +52,4 @@ Regra: **push** só nos eventos essenciais (e o utilizador tem um interruptor ge
 - Os avisos de equipa e de torneio guardam o texto composto no servidor; convites e pedidos desaparecem se a equipa for eliminada.
 - A central permite apagar notificações (deslizar) e «Limpar tudo».
 - `member_joined`: o líder é avisado quando alguém entra com o código de convite (abre o lobby).
-- Avisos de torneio/jogo (`voting_*`, `game_*`) vêm em `info: {tournamentId, tournamentName, gameId?, title, message, tournamentExists}` e abrem o torneio.
+- Avisos de torneio/jogo (`voting_*`, `game_*`, `tournament_suspended`, `tournament_resumed`, `tournament_cancelled`) vêm em `info: {tournamentId, tournamentName, gameId?, title, message, tournamentExists}` e abrem o torneio.

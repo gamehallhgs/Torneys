@@ -29,7 +29,7 @@ public static class TournamentRules
     {
         if (status != "registration_open")
         {
-            return "registration_closed";
+            return status == "suspended" ? "tournament_suspended" : "registration_closed";
         }
 
         if (userAge < minAge)

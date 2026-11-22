@@ -55,8 +55,13 @@ class TournamentLabels {
         'registration_closed' => 'Inscrições fechadas',
         'ongoing' => 'A decorrer',
         'finished' => 'Terminado',
+        'suspended' => 'Suspenso',
+        'cancelled' => 'Cancelado',
         _ => code,
       };
+
+  /// Etiqueta a mostrar: «Suspenso» sobrepõe-se ao estado real do torneio.
+  static String statusOf(String code, {bool suspended = false}) => suspended ? status('suspended') : status(code);
 
   static String tiebreaker(String code) => switch (code) {
         'points' => 'Pontos',
@@ -86,6 +91,7 @@ class TournamentLabels {
   static String ineligible(String? reason, {required int minAge, int? maxAge}) =>
       switch (reason) {
         'registration_closed' => 'As inscrições não estão abertas.',
+        'tournament_suspended' => 'Este torneio está suspenso pela organização.',
         'age_too_young' => 'Este torneio é para participantes com $minAge anos ou mais.',
         'age_too_old' => 'Este torneio é para participantes até $maxAge anos.',
         'gender_not_allowed' => 'Este torneio não está aberto ao teu género.',
@@ -118,6 +124,8 @@ class TournamentSummary {
     required this.isFull,
     this.isSoldOut = false,
     this.gender = 'mixed',
+    this.suspended = false,
+    this.suspensionReason,
     this.district,
     this.municipality,
   });
@@ -128,6 +136,12 @@ class TournamentSummary {
   final String sport;
   final String format;
   final String status;
+
+  /// Suspenso pela organização (o [status] continua a ser o estado real). Sem inscrições nem equipas novas.
+  final bool suspended;
+
+  /// Motivo escrito pela organização (só quando [suspended]).
+  final String? suspensionReason;
   final DateTime startsOn;
   final DateTime endsOn;
   final String locationName;
@@ -167,7 +181,7 @@ class TournamentSummary {
 
   /// Etiqueta de vagas: só faz sentido enquanto as inscrições estão abertas.
   /// "Lotado" (laranja) = todas confirmadas; "Reservado" (azul) = todas reservadas ou confirmadas, mas nem todas confirmadas.
-  bool get showFullFlag => status == 'registration_open' && isFull;
+  bool get showFullFlag => status == 'registration_open' && !suspended && isFull;
   bool get showSoldOut => showFullFlag && isSoldOut;
 
   factory TournamentSummary.fromJson(Map<String, dynamic> j) {
@@ -180,6 +194,8 @@ class TournamentSummary {
         sport: (j['sport'] ?? '').toString(),
         format: (j['format'] ?? '').toString(),
         status: (j['status'] ?? '').toString(),
+        suspended: j['suspended'] == true,
+        suspensionReason: j['suspensionReason'] as String?,
         startsOn: Fmt.parseDate(j['startsOn'].toString()),
         endsOn: Fmt.parseDate(j['endsOn'].toString()),
         locationName: (j['locationName'] ?? '').toString(),

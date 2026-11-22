@@ -12,6 +12,15 @@ public sealed class TeamInfoRow
     public bool IsDemo { get; set; }
     public string TournamentName { get; set; } = "";
     public string TournamentStatus { get; set; } = "";
+
+    /// <summary>Torneio suspenso (suspended_at preenchido).</summary>
+    public bool Suspended { get; set; }
+
+    /// <summary>
+    /// O estado que as regras devem usar: «suspended» enquanto o torneio está suspenso, senão o estado real. Assim nenhuma regra
+    /// «aceita inscrições / ações» passa num torneio suspenso. A API continua a mostrar o estado real (TournamentStatus).
+    /// </summary>
+    public string EffectiveStatus => Suspended ? "suspended" : TournamentStatus;
     public int MinAge { get; set; }
     public int? MaxAge { get; set; }
     public string Gender { get; set; } = "mixed";
@@ -49,6 +58,10 @@ public sealed class TournamentGateRow
 {
     public Guid Id { get; set; }
     public string Status { get; set; } = "";
+    public bool Suspended { get; set; }
+
+    /// <summary>Ver <see cref="TeamInfoRow.EffectiveStatus"/>.</summary>
+    public string EffectiveStatus => Suspended ? "suspended" : Status;
     public int MinAge { get; set; }
     public int? MaxAge { get; set; }
     public string Gender { get; set; } = "mixed";

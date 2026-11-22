@@ -53,8 +53,17 @@ public static class NotificationTypes
     /// <summary>Jogo marcado, alterado (hora/campo), adiado ou cancelado. Push.</summary>
     public const string GameChanged = "game_changed";
 
+    /// <summary>O torneio foi suspenso pela organização (membros de equipas). Push e email. Fase 12c-2.</summary>
+    public const string TournamentSuspended = "tournament_suspended";
+
+    /// <summary>O torneio suspenso foi retomado. Push e email. Fase 12c-2.</summary>
+    public const string TournamentResumed = "tournament_resumed";
+
+    /// <summary>O torneio foi cancelado pela organização. Push e email. Fase 12c-3.</summary>
+    public const string TournamentCancelled = "tournament_cancelled";
+
     /// <summary>Notificações sobre um torneio ou jogo (e não sobre uma equipa): guardam <see cref="InfoEventData"/>.</summary>
-    public static readonly string[] InfoTypes = [VotingOpened, VotingSecondRound, VotingResults, GameStarting, GameChanged];
+    public static readonly string[] InfoTypes = [VotingOpened, VotingSecondRound, VotingResults, GameStarting, GameChanged, TournamentSuspended, TournamentResumed, TournamentCancelled];
 
     /// <summary>
     /// Quais geram push no telemóvel (se o utilizador não o desligou). Convite, pedido, equipa confirmada, vaga
@@ -63,11 +72,11 @@ public static class NotificationTypes
     public static readonly string[] PushTypes =
     [
         TeamInvite, JoinRequest, TeamConfirmed, SlotReserved, ReservationExpiring, ReservationExpired,
-        GameStarting, GameChanged
+        GameStarting, GameChanged, TournamentSuspended, TournamentResumed, TournamentCancelled
     ];
 
-    /// <summary>Quais geram também email: falta 5 minutos (se ainda não pagou), equipa confirmada e vaga reservada.</summary>
-    public static readonly string[] EmailTypes = [ReservationExpiring, TeamConfirmed, SlotReserved];
+    /// <summary>Quais geram também email: falta 5 minutos (se ainda não pagou), equipa confirmada, vaga reservada e torneio suspenso/retomado.</summary>
+    public static readonly string[] EmailTypes = [ReservationExpiring, TeamConfirmed, SlotReserved, TournamentSuspended, TournamentResumed, TournamentCancelled];
 
     public static readonly string[] EventTypes =
     [

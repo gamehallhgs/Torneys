@@ -43,6 +43,8 @@ String friendlyError(Object error) {
       return 'Esta equipa já não aceita pedidos.';
     case 'registration_closed':
       return 'As inscrições deste torneio não estão abertas.';
+    case 'tournament_suspended':
+      return 'Este torneio está suspenso pela organização.';
     case 'not_pending':
       return 'Este pedido já foi tratado.';
     case 'team_name_taken':

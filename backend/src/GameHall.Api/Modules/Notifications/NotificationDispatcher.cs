@@ -214,7 +214,9 @@ public sealed class NotificationDispatcher(
             }
 
             var (title, message) = TitleAndMessage(t.Data);
-            var teamName = TeamName(t.Data);
+            var isTournamentNotice = t.Type is NotificationTypes.TournamentSuspended or NotificationTypes.TournamentResumed
+                or NotificationTypes.TournamentCancelled;
+            var teamName = isTournamentNotice ? TournamentName(t.Data) : TeamName(t.Data);
             if (title is null || message is null || teamName is null)
             {
                 continue;
@@ -222,7 +224,9 @@ public sealed class NotificationDispatcher(
 
             try
             {
-                var (subject, body) = TeamEmails.FromNotification(t.DisplayName, title, teamName, message);
+                var (subject, body) = isTournamentNotice
+                    ? TeamEmails.FromTournamentNotice(t.DisplayName, title, teamName, message)
+                    : TeamEmails.FromNotification(t.DisplayName, title, teamName, message);
                 await email.SendAsync(t.Email, subject, body, ct);
                 sent++;
             }
@@ -263,6 +267,19 @@ public sealed class NotificationDispatcher(
         catch (JsonException)
         {
             return (null, null);
+        }
+    }
+
+    private static string? TournamentName(string data)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(data);
+            return doc.RootElement.TryGetProperty("tournamentName", out var t) ? t.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 

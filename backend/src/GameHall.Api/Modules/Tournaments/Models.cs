@@ -12,6 +12,10 @@ public sealed class TournamentRow
     public bool HasThirdPlace { get; set; }
     public string[] Tiebreakers { get; set; } = [];
     public string Status { get; set; } = "";
+
+    /// <summary>Suspenso: as regras tratam-no como «suspended»; a API continua a mostrar o estado real.</summary>
+    public bool Suspended { get; set; }
+    public string? SuspensionReason { get; set; }
     public DateTime? RegistrationOpensAt { get; set; }
     public DateTime RegistrationClosesAt { get; set; }
     public DateOnly StartsOn { get; set; }
@@ -89,7 +93,9 @@ public sealed record TournamentSummaryDto(
     int TeamsConfirmed,
     bool IsFull,
     bool IsSoldOut = false,
-    string Gender = "mixed");
+    string Gender = "mixed",
+    bool Suspended = false,
+    string? SuspensionReason = null);
 
 public sealed record TournamentPageDto(
     IReadOnlyList<TournamentSummaryDto> Items, int Total, int Page, int PageSize);

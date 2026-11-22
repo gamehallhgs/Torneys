@@ -18,6 +18,7 @@ public sealed class GameStartingService(NpgsqlDataSource db, IConfiguration conf
         WITH due AS (
             UPDATE games g SET start_notified_at = now()
             WHERE g.start_notified_at IS NULL AND g.status = 'scheduled'
+              AND NOT EXISTS (SELECT 1 FROM tournaments st WHERE st.id = g.tournament_id AND st.suspended_at IS NOT NULL)
               AND g.scheduled_at > now() AND g.scheduled_at <= now() + make_interval(mins => @Minutes)
             RETURNING g.id, g.tournament_id, g.home_team_id, g.away_team_id, g.scheduled_at, g.field_name
         )

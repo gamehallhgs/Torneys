@@ -29,7 +29,7 @@ public sealed class TeamStore(NpgsqlDataSource db)
     public static Task<TournamentGateRow?> GateAsync(IDbConnection c, IDbTransaction tx, Guid tournamentId) =>
         c.QuerySingleOrDefaultAsync<TournamentGateRow>(
             """
-            SELECT t.id, t.status, t.min_age, t.max_age, t.gender, t.max_teams,
+            SELECT t.id, t.status, (t.suspended_at IS NOT NULL) AS suspended, t.min_age, t.max_age, t.gender, t.max_teams,
                    (SELECT count(*)::int FROM teams x WHERE x.tournament_id = t.id AND x.confirmed_at IS NOT NULL) AS teams_confirmed
             FROM tournaments t
             WHERE t.id = @Id AND t.status <> 'draft'
@@ -44,7 +44,7 @@ public sealed class TeamStore(NpgsqlDataSource db)
                    t.is_private, t.members_can_invite, tr.sport, tr.rules_text, t.formation, t.invite_code, t.invite_code_enabled, t.code_direct_entry, t.members_see_code,
                    t.closed_at, t.payment_mode, t.share_cents, t.reserved_at, t.reservation_expires_at,
                    tr.entry_fee_cents,
-                   tr.name AS tournament_name, tr.status AS tournament_status, tr.min_age, tr.max_age, tr.gender,
+                   tr.name AS tournament_name, tr.status AS tournament_status, (tr.suspended_at IS NOT NULL) AS suspended, tr.min_age, tr.max_age, tr.gender,
                    tr.min_players_per_team, tr.max_players_per_team, tr.registration_closes_at, tr.max_teams,
                    (SELECT count(*)::int FROM teams x WHERE x.tournament_id = tr.id AND x.confirmed_at IS NOT NULL) AS teams_confirmed,
                    (SELECT count(*)::int FROM teams x WHERE x.tournament_id = tr.id AND x.reserved_at IS NOT NULL) AS teams_reserved
@@ -253,7 +253,7 @@ public sealed class TeamStore(NpgsqlDataSource db)
             JOIN teams t ON t.id = i.team_id
             JOIN tournaments tr ON tr.id = i.tournament_id
             JOIN users u ON u.id = i.invited_by
-            WHERE i.invited_user_id = @U AND i.status = 'pending' AND tr.status = 'registration_open'
+            WHERE i.invited_user_id = @U AND i.status = 'pending' AND tr.status = 'registration_open' AND tr.suspended_at IS NULL
             ORDER BY i.created_at DESC
             """,
             new { U = userId }, cancellationToken: ct))).ToList();
@@ -269,7 +269,7 @@ public sealed class TeamStore(NpgsqlDataSource db)
             FROM join_requests r
             JOIN teams t ON t.id = r.team_id
             JOIN tournaments tr ON tr.id = r.tournament_id
-            WHERE r.user_id = @U AND r.status = 'pending' AND tr.status = 'registration_open'
+            WHERE r.user_id = @U AND r.status = 'pending' AND tr.status = 'registration_open' AND tr.suspended_at IS NULL
             ORDER BY r.created_at DESC
             """,
             new { U = userId }, cancellationToken: ct))).ToList();

@@ -175,9 +175,21 @@ class AppNotification {
   static const votingResults = 'voting_results';
   static const gameStarting = 'game_starting';
   static const gameChanged = 'game_changed';
+  static const tournamentSuspended = 'tournament_suspended';
+  static const tournamentResumed = 'tournament_resumed';
+  static const tournamentCancelled = 'tournament_cancelled';
 
   /// Avisos sobre um torneio/jogo (guardam [info]).
-  static const infoTypes = {votingOpened, votingSecondRound, votingResults, gameStarting, gameChanged};
+  static const infoTypes = {
+    votingOpened,
+    votingSecondRound,
+    votingResults,
+    gameStarting,
+    gameChanged,
+    tournamentSuspended,
+    tournamentResumed,
+    tournamentCancelled,
+  };
 
   static const eventTypes = {
     memberJoined,
