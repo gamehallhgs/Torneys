@@ -45,6 +45,9 @@ services:
       Security__StaffMfaKey: ${STAFF_MFA_KEY:-dev-only-staff-mfa-key-change-me-0123456789abcdef}
       Smtp__Host: mailhog
       Smtp__Port: "1025"
+      Storage__ImagesPath: /data/images
+    volumes:
+      - images:/data/images
 
   # Painel de gestão (React + Vite, desenvolvimento). http://localhost:5173
   # O Vite reencaminha /api e /health para a API, por isso o browser vê tudo na mesma origem.
@@ -65,4 +68,5 @@ services:
 
 volumes:
   pgdata:
+  images:
   web_node_modules:

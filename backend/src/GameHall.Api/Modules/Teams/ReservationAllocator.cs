@@ -26,7 +26,7 @@ public static class ReservationAllocator
     {
         var t = await c.QuerySingleOrDefaultAsync<TournamentSlots>(
             """
-            SELECT status, max_teams,
+            SELECT status, COALESCE(max_teams, 2147483647) AS max_teams,
                    (SELECT count(*)::int FROM teams x WHERE x.tournament_id = @T AND x.reserved_at IS NOT NULL) AS reserved
             FROM tournaments WHERE id = @T AND suspended_at IS NULL
             """,

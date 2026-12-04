@@ -126,6 +126,81 @@ void main() {
     });
   });
 
+  group('Jogos gerados (14g)', () {
+    test('equipa por definir mostra de onde vem', () {
+      final g = Game.fromJson({
+        ...gameJson(status: 'scheduled', hg: null, ag: null, when: null),
+        'home': <String, dynamic>{},
+        'away': null,
+        'homeSource': '1.º Grupo A',
+        'awaySource': 'Vencedor do jogo 5',
+      });
+      expect(g.home.label, '1.º Grupo A');
+      expect(g.away.label, 'Vencedor do jogo 5');
+      expect(g.home.isKnown, isFalse);
+      expect(g.scheduledAt, isNull);
+    });
+
+    test('equipa conhecida ignora o texto de origem e sem nada fica A definir', () {
+      final known = Game.fromJson({...gameJson(), 'homeSource': 'x'});
+      expect(known.home.label, 'Águias');
+      final none = Game.fromJson({...gameJson(), 'home': null, 'homeSource': null});
+      expect(none.home.label, 'A definir');
+    });
+
+    test('ida e volta tem label e entra no título', () {
+      final ida = Game.fromJson({...gameJson(label: 'Meias-finais'), 'leg': 1, 'tieNumber': 3});
+      final volta = Game.fromJson({...gameJson(label: 'Meias-finais'), 'leg': 2, 'tieNumber': 3});
+      final unico = Game.fromJson(gameJson(label: 'Final'));
+      expect(ida.legLabel, 'Ida');
+      expect(volta.legLabel, 'Volta');
+      expect(unico.legLabel, isNull);
+      expect(ida.title, 'Meias-finais · Ida');
+      expect(unico.title, 'Final');
+      expect(ida.tieNumber, 3);
+    });
+
+    test('o quadro junta ida e volta numa só caixa e conta os golos de cada equipa', () {
+      Map<String, dynamic> leg(String id, int match, int l, String home, String away, int hg, int ag) => {
+            ...gameJson(
+              id: id,
+              round: 1,
+              label: 'Meias-finais',
+              match: match,
+              home: team(home, home),
+              away: team(away, away),
+              hg: hg,
+              ag: ag,
+            ),
+            'leg': l,
+            'tieNumber': match <= 2 ? match : match - 2,
+          };
+      final b = Bracket.fromGames([
+        Game.fromJson(leg('a1', 1, 1, 'A', 'B', 2, 0)),
+        Game.fromJson(leg('c1', 2, 1, 'C', 'D', 1, 1)),
+        Game.fromJson(leg('a2', 3, 2, 'B', 'A', 1, 3)),
+        Game.fromJson(leg('c2', 4, 2, 'D', 'C', 0, 0)),
+      ]);
+      final ties = b.rounds.single.ties;
+      expect(ties.length, 2);
+      expect(ties.first.isTwoLegs, isTrue);
+      expect(ties.first.games.map((g) => g.id).toList(), ['a1', 'a2']);
+      expect(ties.first.goalsOf(home: true), [2, 3]);
+      expect(ties.first.goalsOf(home: false), [0, 1]);
+      expect(ties.last.games.map((g) => g.id).toList(), ['c1', 'c2']);
+    });
+
+    test('jogos únicos ficam cada um na sua caixa', () {
+      final b = Bracket.fromGames([
+        Game.fromJson(gameJson(id: 'q1', match: 1)),
+        Game.fromJson(gameJson(id: 'q2', match: 2)),
+      ]);
+      final ties = b.rounds.single.ties;
+      expect(ties.length, 2);
+      expect(ties.every((t) => !t.isTwoLegs), isTrue);
+    });
+  });
+
   test('GameDetail lê eventos e vídeos', () {
     final d = GameDetail.fromJson({
       'game': gameJson(),
@@ -163,6 +238,20 @@ void main() {
     expect(s.groups.single.rows[0].goalDifferenceText, '+3');
     expect(s.groups.single.rows[1].goalDifferenceText, '-2');
     expect(s.groups.single.rows[2].goalDifferenceText, '0');
+
+    final tied = Standings.fromJson({
+      'tiebreakers': ['points'],
+      'groups': [
+        {'name': null, 'rows': [
+          {...row(1, 'A', 3, 0), 'tied': true},
+          {...row(2, 'B', 3, 0), 'tied': true},
+          {...row(3, 'C', 0, 0), 'decided': true},
+        ]},
+      ],
+    });
+    expect(tied.groups.single.rows.map((r) => r.tied).toList(), [true, true, false]);
+    expect(tied.groups.single.rows.map((r) => r.decided).toList(), [false, false, true]);
+    expect(s.groups.single.rows.any((r) => r.tied || r.decided), isFalse);
 
     final stats = TournamentStats.fromJson({
       'scorers': [

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/format.dart';
 import '../../core/genders.dart';
 import '../../core/theme.dart';
+import 'tournament_cover.dart';
 import 'tournament_models.dart';
 
 class TournamentCard extends StatelessWidget {
@@ -31,6 +32,10 @@ class TournamentCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (t.hasCover) ...[
+                  TournamentCover(tournamentId: t.id, thumb: true, height: 120),
+                  const SizedBox(height: 12),
+                ],
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -44,7 +49,7 @@ class TournamentCard extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        StatusChip(status: t.status, suspended: t.suspended),
+                        StatusChip(status: t.displayStatus(), suspended: t.suspended),
                         if (t.showFullFlag) ...[
                           const SizedBox(height: 6),
                           FullFlag(soldOut: t.isSoldOut),
@@ -69,7 +74,10 @@ class TournamentCard extends StatelessWidget {
                     _Tag(Genders.tournamentLabel(t.gender)),
                   ],
                 ),
-                if (t.status == 'registration_open' &&
+                if (t.isRegistrationSoon()) ...[
+                  const SizedBox(height: 10),
+                  _Line(Icons.event_available_outlined, 'Abrem a ${Fmt.dateTime(t.registrationOpensAt!)}', color: const Color(0xFF64B5F6)),
+                ] else if (t.status == 'registration_open' &&
                     !t.suspended &&
                     TournamentLabels.countdown(t.registrationClosesAt) != null) ...[
                   const SizedBox(height: 10),
@@ -132,6 +140,7 @@ class StatusChip extends StatelessWidget {
         ? Colors.redAccent
         : switch (status) {
       'registration_open' => GhColors.success,
+      'registration_soon' => const Color(0xFF64B5F6),
       'ongoing' => const Color(0xFFFFC857),
       'registration_closed' => const Color(0xFFFFA07A),
       _ => Colors.white70,

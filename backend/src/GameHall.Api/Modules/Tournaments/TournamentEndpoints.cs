@@ -79,6 +79,25 @@ public static class TournamentEndpoints
             return Results.Ok(new TournamentPageDto(rows.Select(ToSummary).ToList(), total, p, size));
         });
 
+        // Capa do torneio (só publicados). Qualquer utilizador com sessão a pode ver.
+        g.MapGet("/{id:guid}/cover", async (Guid id, string? size, HttpContext ctx, TournamentStore store, GameHall.Api.Modules.Images.IImageStorage images, CancellationToken ct) =>
+        {
+            if (await store.CoverKeyAsync(id, ct) is not { } key)
+            {
+                return NoCover.ToResult();
+            }
+
+            var file = size == "thumb" ? $"cover_{key:N}_thumb.webp" : $"cover_{key:N}.webp";
+            var bytes = await images.ReadAsync(file, ct);
+            if (bytes is null)
+            {
+                return NoCover.ToResult();
+            }
+
+            ctx.Response.Headers.CacheControl = "private, max-age=3600";
+            return Results.File(bytes, "image/webp");
+        });
+
         g.MapGet("/{id:guid}", async (
             Guid id, HttpContext ctx, TournamentStore store, AuthStore users, TimeProvider clock, CancellationToken ct) =>
         {
@@ -98,7 +117,7 @@ public static class TournamentEndpoints
             var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
             var age = AgeCalculator.AgeOn(user.BirthDate, today);
             var reason = TournamentRules.WhyCannotCreateTeam(
-                row.Suspended ? "suspended" : row.Status, row.TeamsConfirmed, row.MaxTeams, row.MinAge, row.MaxAge, age, row.Gender, user.Gender);
+                TournamentRules.EffectiveStatus(row.Status, row.Suspended, row.RegistrationOpensAt, clock.GetUtcNow().UtcDateTime), row.TeamsConfirmed, row.MaxTeams, row.MinAge, row.MaxAge, age, row.Gender, user.Gender);
 
             // Penalizado por não ter pago a tempo: não entra em nenhuma equipa deste torneio durante 15 minutos.
             if (reason is null && await store.IsPenalizedAsync(id, user.Id, clock.GetUtcNow().UtcDateTime, ct))
@@ -124,17 +143,21 @@ public static class TournamentEndpoints
                 myTeam is null
                     ? null
                     : new MyTeamBriefDto(myTeam.Id, myTeam.Name, myTeam.ColorHex, myTeam.IsHost, myTeam.MembersCount, myTeam.Confirmed),
-                string.IsNullOrWhiteSpace(row.RulesText) ? TournamentRules.PlaceholderRules : row.RulesText));
+                string.IsNullOrWhiteSpace(row.RulesText) ? TournamentRules.PlaceholderRules : row.RulesText,
+                await store.ExtraVenuesAsync(id, ct)));
         });
     }
 
     private static readonly ApiError NotFound =
         new(StatusCodes.Status404NotFound, "tournament_not_found", "Torneio não encontrado.");
 
+    private static readonly ApiError NoCover =
+        new(StatusCodes.Status404NotFound, "cover_not_found", "Este torneio não tem imagem.");
+
     private static TournamentSummaryDto ToSummary(TournamentRow r) => new(
         r.Id, r.Name, r.OrganizerName, r.Sport, r.Format, r.Status, r.StartsOn, r.EndsOn,
-        r.LocationName, r.District, r.Municipality, r.EntryFeeCents, r.TeamsRegistered, r.MaxTeams, r.MinAge, r.MaxAge,
+        r.LocationName, r.District, r.Municipality, r.EntryFeeCents, r.TeamsRegistered, TournamentRules.PublicMax(r.MaxTeams), r.MinAge, r.MaxAge,
         TournamentRules.AgeLabel(r.MinAge, r.MaxAge), r.RegistrationClosesAt,
         r.TeamsConfirmed, r.TeamsReserved >= r.MaxTeams, r.TeamsConfirmed >= r.MaxTeams, r.Gender,
-        r.Suspended, r.Suspended ? r.SuspensionReason : null);
+        r.Suspended, r.Suspended ? r.SuspensionReason : null, r.RegistrationOpensAt, r.HasCover, r.MinTeams);
 }

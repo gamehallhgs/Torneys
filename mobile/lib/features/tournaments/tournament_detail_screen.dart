@@ -17,6 +17,7 @@ import '../voting/results_widgets.dart';
 import '../voting/voting_models.dart';
 import '../voting/voting_repository.dart';
 import 'tournament_card.dart';
+import 'tournament_cover.dart';
 import 'tournament_models.dart';
 import 'tournaments_repository.dart';
 
@@ -201,10 +202,14 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen> {
                 ? s.placeLine
                 : '${s.placeLine}\n${d.locationAddress}',
           ),
+          if (d.otherVenues.isNotEmpty) _Fact('Outros locais', d.otherVenues.join('\n')),
           _Fact('Idades', '${s.ageLabel} anos'),
           _Fact('Inscrição', '${Fmt.money(s.entryFeeCents)} por equipa'),
+          if (s.registrationOpensAt != null && s.registrationOpensAt!.isAfter(DateTime.now()))
+            _Fact('Inscrições abrem a', Fmt.dateTime(s.registrationOpensAt!)),
           _Fact('Inscrições até', Fmt.date(s.registrationClosesAt)),
           _Fact('Equipas', TournamentLabels.teamsLine(s.teamsConfirmed, s.maxTeams, s.teamsInFormation)),
+          _Fact('Mínimo para o torneio avançar', '${s.minTeams} equipas'),
           _Fact(
             'Jogadores por equipa',
             d.minPlayersPerTeam == d.maxPlayersPerTeam
@@ -218,7 +223,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen> {
         children: [
           _Fact('Formato', TournamentLabels.format(s.format)),
           if (s.format == 'single_elimination' ||
-              s.format == 'double_elimination' ||
+              s.format == 'league_knockout' ||
               s.format == 'groups_knockout')
             _Fact('Jogo do 3.º e 4.º lugar', d.hasThirdPlace ? 'Sim' : 'Não'),
           if (d.tiebreakers.isNotEmpty)
@@ -239,7 +244,8 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen> {
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(
                 'Qualquer pessoa pode criar equipas. Uma equipa só fica confirmada quando tem o mínimo de '
-                'jogadores e todos pagaram: ficam no torneio as primeiras ${s.maxTeams} equipas confirmadas.',
+                'jogadores e todos pagaram: '
+                '${s.unlimitedTeams ? 'não há limite de equipas.' : 'ficam no torneio as primeiras ${s.maxTeams} equipas confirmadas.'}',
                 style: const TextStyle(color: Colors.white60, fontSize: 12, height: 1.4),
               ),
             ),
@@ -289,6 +295,10 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen> {
       ),
     ];
     return [
+      if (s.hasCover) ...[
+        TournamentCover(tournamentId: s.id, height: 180),
+        const SizedBox(height: 16),
+      ],
       if (d.myTeam != null) ...[
         _MyTeamCard(
           team: d.myTeam!,
@@ -307,7 +317,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen> {
           spacing: 8,
           runSpacing: 6,
           children: [
-            StatusChip(status: s.status, suspended: s.suspended),
+            StatusChip(status: s.displayStatus(), suspended: s.suspended),
             if (s.showFullFlag) FullFlag(soldOut: s.isSoldOut),
           ],
         ),

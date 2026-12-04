@@ -75,7 +75,7 @@ Todos os outros endpoints (fases seguintes) exigem sessão **e** termos em dia.
 | GET | `/api/v1/tournaments` | `status` (`open`, `ongoing`, `finished`), `from`, `to` (`yyyy-MM-dd`; torneios que se sobrepõem ao intervalo), `sport` (`football7`, `football9`, `football11`, `futsal`), `district`, `municipality` (ver Localidades), `page`, `pageSize` (máx. 50) | Lista paginada. `ongoing` inclui inscrições fechadas e a decorrer. Rascunhos e cancelados nunca aparecem. |
 | GET | `/api/v1/tournaments/{id}` | | Detalhe, equipas inscritas e `eligibility` do utilizador (`canCreateTeam` + `reason`: `registration_closed`, `age_too_young`, `age_too_old`, `tournament_full`, `player_penalized`). 404 `tournament_not_found`. |
 
-Lista: `{ "items": [ {id,name,organizerName,sport,format,status,startsOn,endsOn,locationName,district,municipality,entryFeeCents,teamsRegistered,maxTeams,minAge,maxAge,ageLabel,registrationClosesAt} ], "total", "page", "pageSize" }`
+Lista (`organizerName` = nome do clube dono do torneio): `{ "items": [ {id,name,organizerName,sport,format,status,startsOn,endsOn,locationName,district,municipality,entryFeeCents,teamsRegistered,maxTeams,minAge,maxAge,ageLabel,registrationClosesAt} ], "total", "page", "pageSize" }`
 
 Detalhe: `{ "summary": {...como na lista...}, description, hasThirdPlace, tiebreakers[], locationAddress, registrationOpensAt, minPlayersPerTeam, maxPlayersPerTeam, teams:[{id,name,colorHex,confirmed,isPrivate,state}], eligibility:{canCreateTeam,reason} }`
 

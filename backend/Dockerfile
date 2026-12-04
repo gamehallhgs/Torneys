@@ -10,6 +10,8 @@ WORKDIR /app
 ENV ASPNETCORE_URLS=http://+:8080 \
     DOTNET_EnableDiagnostics=0
 COPY --from=build /app/publish .
+# Pasta das imagens (volume): tem de pertencer ao utilizador sem privilégios para o volume novo herdar as permissões
+RUN mkdir -p /data/images && chown -R $APP_UID /data
 # Corre sem privilégios de root (a variável APP_UID existe nas imagens oficiais .NET 8+)
 USER $APP_UID
 EXPOSE 8080

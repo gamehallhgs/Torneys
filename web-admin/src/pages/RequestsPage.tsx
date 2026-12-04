@@ -7,7 +7,7 @@ import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
-  ACCOUNT_KINDS, admin, formatDate, KIND_LABEL, STATUS_LABEL, STATUS_ORDER,
+  ACCOUNT_KINDS, admin, formatDate, KIND_LABEL, LOCKABLE_LABEL, STATUS_LABEL, STATUS_ORDER,
   type RequestKind, type RequestStatus, type StaffRequest,
 } from '@/lib/admin'
 import { ApiError, errorMessage } from '@/lib/api'
@@ -125,9 +125,33 @@ function RequestCard({ r, meId, onDone }: { r: StaffRequest; meId: string; onDon
   return (
     <Card className="flex flex-col gap-2">
       <h2 className="text-lg font-semibold">{KIND_LABEL[r.kind] ?? r.kind}</h2>
-      {r.targetClubId || r.targetTournamentId ? (
+      {r.kind === 'settings_change' ? (
+        <ul className="list-disc pl-5 text-sm">
+          {r.settings?.lockedFields != null && (
+            <li>
+              Campos bloqueados:{' '}
+              <strong>{r.settings.lockedFields.length ? r.settings.lockedFields.map((k) => LOCKABLE_LABEL[k] ?? k).join(', ') : 'nenhum'}</strong>
+            </li>
+          )}
+          {r.settings?.correctionWindowManagerHours != null && (
+            <li>
+              Janela de correção do gestor: <strong>{r.settings.correctionWindowManagerHours} h</strong>
+            </li>
+          )}
+          {r.settings?.defaultCommissionPercent != null && (
+            <li>
+              Comissão por defeito: <strong>{r.settings.defaultCommissionPercent} %</strong>
+            </li>
+          )}
+          {r.settings?.maxTournamentsPerClub != null && (
+            <li>
+              Máximo de torneios em simultâneo por clube: <strong>{r.settings.maxTournamentsPerClub}</strong>
+            </li>
+          )}
+        </ul>
+      ) : r.targetClubId || r.targetTournamentId || r.targetVenueId ? (
         <p className="text-sm">
-          {r.targetClubId ? 'Clube' : 'Torneio'}: <strong>{r.targetName ?? '—'}</strong>
+          {r.targetClubId ? 'Clube' : r.targetVenueId ? 'Local' : 'Torneio'}: <strong>{r.targetName ?? '—'}</strong>
         </p>
       ) : (
         <p className="text-sm">
@@ -139,9 +163,24 @@ function RequestCard({ r, meId, onDone }: { r: StaffRequest; meId: string; onDon
           Novo fim das inscrições: <strong>{formatDate(r.registrationClosesAt)}</strong>
         </p>
       )}
+      {r.startsOn && r.endsOn && (
+        <p className="text-sm">
+          Novas datas: <strong>{r.startsOn}</strong> a <strong>{r.endsOn}</strong>
+        </p>
+      )}
       {r.newEmail && (
         <p className="text-sm">
           Novo titular: <strong>{r.newEmail}</strong>
+        </p>
+      )}
+      {(r.kind === 'venue_restore' || r.kind === 'tournament_publish' || r.kind === 'tournament_suspend_request' || r.kind === 'tournament_dates_request') && r.status === 'pending' && (
+        <p className="text-sm text-muted-foreground">
+          Pedido do gestor do clube: basta um administrador decidir, sem confirmar a identidade.
+        </p>
+      )}
+      {r.kind === 'tournament_cancel_request' && r.status === 'pending' && (
+        <p className="text-sm text-muted-foreground">
+          Pedido do gestor do clube: o torneio não atingiu o mínimo de equipas. Se aprovares, é cancelado e os reembolsos ficam registados. Tens de confirmar a identidade.
         </p>
       )}
       <p className="text-sm text-muted-foreground">

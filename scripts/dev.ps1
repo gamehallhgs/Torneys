@@ -16,7 +16,13 @@ param(
     [string]$Tournament = "",
 
     [Parameter(Position = 4)]
-    [string]$Action = ""
+    [string]$Action = "",
+
+    [Parameter(Position = 5)]
+    [string]$Estado = "",
+
+    [Parameter(Position = 6)]
+    [string]$To = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -67,8 +73,8 @@ switch ($Command) {
         Get-Content "backend\seed\dev_invite.sql" -Raw -Encoding UTF8 | docker compose exec -T postgres psql -U gamehall -d gamehall -v ON_ERROR_STOP=1 -v "team=$Team" -v "email=$Email" -v "tournament=$Tournament"
     }
     "team-sim" {
-        if (-not $Action) { Write-Host 'Uso: .\scripts\dev.ps1 team-sim "Nome da equipa" "" "parte do nome do torneio" ready|expire|release|full|status'; exit 1 }
-        Get-Content "backend\seed\dev_team_sim.sql" -Raw -Encoding UTF8 | docker compose exec -T postgres psql -U gamehall -d gamehall -v ON_ERROR_STOP=1 -v "action=$Action" -v "team=$Team" -v "tournament=$Tournament"
+        if (-not $Action) { Write-Host 'Uso: .\scripts\dev.ps1 team-sim "Nome da equipa" "" "parte do nome do torneio" ready|expire|release|full|status|fill|fill-all  [estado]  [to]'; exit 1 }
+        Get-Content "backend\seed\dev_team_sim.sql" -Raw -Encoding UTF8 | docker compose exec -T postgres psql -U gamehall -d gamehall -v ON_ERROR_STOP=1 -v "action=$Action" -v "team=$Team" -v "tournament=$Tournament" -v "estado=$Estado" -v "to=$To"
     }
     default {
         Write-Host "Comandos: setup | up | down | reset | logs | test | test-integration | seed | seed-remove | pay-sim | invite-sim | team-sim"

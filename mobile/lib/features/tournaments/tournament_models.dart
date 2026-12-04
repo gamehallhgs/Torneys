@@ -44,14 +44,15 @@ class TournamentLabels {
 
   static String format(String code) => switch (code) {
         'single_elimination' => 'Eliminatórias',
-        'double_elimination' => 'Dupla eliminação',
         'groups_knockout' => 'Fase de grupos + eliminatórias',
         'league' => 'Liga',
+        'league_knockout' => 'Liga + eliminatórias',
         _ => code,
       };
 
   static String status(String code) => switch (code) {
         'registration_open' => 'Inscrições abertas',
+        'registration_soon' => 'Inscrições em breve',
         'registration_closed' => 'Inscrições fechadas',
         'ongoing' => 'A decorrer',
         'finished' => 'Terminado',
@@ -70,6 +71,9 @@ class TournamentLabels {
         'goals_for' => 'Golos marcados',
         'goals_against' => 'Golos sofridos',
         'wins' => 'Vitórias',
+        'away_goals_for' => 'Golos marcados fora de casa',
+        'away_wins' => 'Vitórias fora de casa',
+        'opponents' => 'Desempenho dos adversários enfrentados',
         'fair_play' => 'Fair play (cartões amarelos e vermelhos)',
         'draw' => 'Sorteio',
         'penalties' => 'Grandes penalidades',
@@ -84,8 +88,9 @@ class TournamentLabels {
   /// Valor do menu -> filtro da API (null = sem filtro).
   static String? sportFilter(String menuValue) => menuValue == allSports ? null : menuValue;
 
+  /// [max] <= 0 = torneio sem limite de equipas.
   static String teamsLine(int confirmed, int max, int inFormation) =>
-      '$confirmed/$max equipas confirmadas${inFormation > 0 ? ' · $inFormation em formação' : ''}';
+      '${max > 0 ? '$confirmed/$max' : '$confirmed'} equipas confirmadas${inFormation > 0 ? ' · $inFormation em formação' : ''}';
 
   /// Motivo (código da API) -> mensagem para o utilizador.
   static String ineligible(String? reason, {required int minAge, int? maxAge}) =>
@@ -116,6 +121,7 @@ class TournamentSummary {
     required this.entryFeeCents,
     required this.teamsRegistered,
     required this.maxTeams,
+    this.minTeams = 2,
     required this.minAge,
     required this.maxAge,
     required this.ageLabel,
@@ -128,6 +134,8 @@ class TournamentSummary {
     this.suspensionReason,
     this.district,
     this.municipality,
+    this.registrationOpensAt,
+    this.hasCover = false,
   });
 
   final String id;
@@ -163,10 +171,15 @@ class TournamentSummary {
   /// male, female, non_binary, other ou mixed (misto: todos os géneros).
   final String gender;
   final int maxTeams;
+  final int minTeams;
   final int minAge;
   final int? maxAge;
   final String ageLabel;
   final DateTime registrationClosesAt;
+
+  /// Quando abrem as inscrições (null = já abertas desde a publicação).
+  final DateTime? registrationOpensAt;
+  final bool hasCover;
 
   /// "Pavilhão X · Cascais, Lisboa" (concelho e distrito só se existirem).
   String get placeLine {
@@ -174,7 +187,19 @@ class TournamentSummary {
     return area.isEmpty ? locationName : '$locationName · $area';
   }
 
-  int get spotsLeft => (maxTeams - teamsConfirmed).clamp(0, maxTeams);
+  /// Publicado, mas as inscrições ainda não abriram (o torneio já se vê, mas ninguém se inscreve).
+  bool isRegistrationSoon([DateTime? now]) =>
+      status == 'registration_open' &&
+      !suspended &&
+      registrationOpensAt != null &&
+      registrationOpensAt!.isAfter(now ?? DateTime.now());
+
+  /// Estado para mostrar: «registration_soon» em vez de «registration_open» enquanto as inscrições não abrem.
+  String displayStatus([DateTime? now]) => isRegistrationSoon(now) ? 'registration_soon' : status;
+
+  /// Sem limite de equipas (a API envia 0).
+  bool get unlimitedTeams => maxTeams <= 0;
+  int get spotsLeft => unlimitedTeams ? 1 << 30 : (maxTeams - teamsConfirmed).clamp(0, maxTeams);
 
   /// Equipas criadas que ainda não estão confirmadas.
   int get teamsInFormation => (teamsRegistered - teamsConfirmed).clamp(0, teamsRegistered);
@@ -204,13 +229,16 @@ class TournamentSummary {
         entryFeeCents: (j['entryFeeCents'] as num?)?.toInt() ?? 0,
         teamsRegistered: (j['teamsRegistered'] as num?)?.toInt() ?? 0,
         maxTeams: (j['maxTeams'] as num?)?.toInt() ?? 0,
+        minTeams: (j['minTeams'] as num?)?.toInt() ?? 2,
         minAge: (j['minAge'] as num?)?.toInt() ?? 13,
         maxAge: (j['maxAge'] as num?)?.toInt(),
         ageLabel: (j['ageLabel'] ?? '').toString(),
         registrationClosesAt: DateTime.parse(j['registrationClosesAt'].toString()).toLocal(),
+        registrationOpensAt: j['registrationOpensAt'] == null ? null : DateTime.parse(j['registrationOpensAt'].toString()).toLocal(),
         teamsConfirmed: confirmed,
         isFull: j['isFull'] is bool ? j['isFull'] as bool : (max > 0 && confirmed >= max),
         gender: (j['gender'] ?? 'mixed').toString(),
+        hasCover: j['hasCover'] == true,
         isSoldOut: j['isSoldOut'] is bool ? j['isSoldOut'] as bool : (max > 0 && confirmed >= max),
       );
   }
@@ -328,7 +356,11 @@ class TournamentDetail {
     required this.myTeamId,
     required this.myTeam,
     this.rules = '',
+    this.otherVenues = const [],
   });
+
+  /// Outros locais onde o torneio também se joga (além do principal), já em texto: «Nome — morada».
+  final List<String> otherVenues;
 
   /// Regulamento (texto do gestor; por agora um texto de exemplo).
   final String rules;
@@ -370,6 +402,12 @@ class TournamentDetail {
           ? MyTeamBrief.fromJson(Map<String, dynamic>.from(j['myTeam'] as Map))
           : null,
       rules: (j['rules'] ?? '').toString(),
+      otherVenues: ((j['otherVenues'] as List?) ?? const []).map((e) {
+        final m = Map<String, dynamic>.from(e as Map);
+        final name = (m['name'] ?? '').toString();
+        final address = (m['address'] ?? '').toString();
+        return address.isEmpty ? name : '$name — $address';
+      }).toList(),
     );
   }
 }

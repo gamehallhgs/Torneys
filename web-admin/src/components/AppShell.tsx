@@ -19,9 +19,18 @@ export function AppShell({ children }: { children: ReactNode }) {
           { to: '/clubes', label: 'Clubes', end: false },
           { to: '/torneios', label: 'Torneios', end: false },
           { to: '/reembolsos', label: 'Reembolsos', end: false },
+          { to: '/auditoria', label: 'Auditoria', end: false },
           { to: '/pedidos', label: 'Pedidos', end: false },
+          { to: '/definicoes', label: 'Definições', end: false },
         ]
       : []),
+    ...(session.account.role === 'manager'
+      ? [
+          { to: '/rascunhos', label: 'Torneios', end: false },
+          { to: '/locais', label: 'Locais', end: false },
+        ]
+      : []),
+    { to: '/formatos', label: 'Formatos', end: false },
     { to: '/seguranca', label: 'Segurança', end: false },
   ]
 

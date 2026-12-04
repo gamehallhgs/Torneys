@@ -22,6 +22,11 @@ class NotificationsRepository {
     (await _api.delete('/api/v1/notifications/$id', auth: true)).ensureOk();
   }
 
+  /// O líder responde à mudança de datas: [keepGoing] = a equipa continua; senão sai e fica com o reembolso total.
+  Future<void> answerDatesConfirmation(String id, {required bool keepGoing}) async {
+    (await _api.post('/api/v1/date-confirmations/$id/answer', body: {'continue': keepGoing}, auth: true)).ensureOk();
+  }
+
   /// "Limpar tudo".
   Future<void> deleteAll() async {
     (await _api.delete('/api/v1/notifications', auth: true)).ensureOk();

@@ -18,7 +18,7 @@ public sealed class TournamentLifecycleService(
         WITH started AS (
             UPDATE tournaments t
             SET status = 'ongoing', updated_at = now()
-            WHERE t.status = 'registration_closed' AND t.suspended_at IS NULL
+            WHERE t.status = 'registration_closed' AND t.suspended_at IS NULL AND t.awaiting_decision_at IS NULL
               AND EXISTS (SELECT 1 FROM games g
                           WHERE g.tournament_id = t.id AND g.status <> 'cancelled'
                             AND (g.status IN ('running', 'finished') OR g.scheduled_at <= now()))

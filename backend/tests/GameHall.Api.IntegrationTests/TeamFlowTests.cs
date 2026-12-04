@@ -284,4 +284,50 @@ public class TeamFlowTests : DbTest
         Assert.Equal("Águias do Tejo", r.Value!.TeamName);
         Assert.Equal(1, await ScalarAsync<int>("SELECT count(*)::int FROM team_members WHERE team_id = @Id", new { Id = team }));
     }
+
+    // ----- Apagar a conta de um líder -----
+
+    [PgFact]
+    public async Task Deleting_a_leaders_account_passes_leadership_to_a_random_member_and_notifies_everyone()
+    {
+        var t = await Seed.TournamentAsync(Src);
+        var leader = await Seed.UserAsync(Src);
+        var a = await Seed.UserAsync(Src);
+        var b = await Seed.UserAsync(Src);
+        var team = await Seed.TeamAsync(Src, t, leader);
+        await Seed.MemberAsync(Src, team, t, a);
+        await Seed.MemberAsync(Src, team, t, b);
+        await ExecAsync(
+            """
+            INSERT INTO tournament_date_confirmations
+              (tournament_id, team_id, team_name, leader_user_id, old_starts_on, old_ends_on, new_starts_on, new_ends_on, deadline_at)
+            VALUES (@T, @Team, 'X', @Leader, '2027-01-10', '2027-01-11', '2027-02-10', '2027-02-11', now() + interval '2 days')
+            """,
+            new { T = t, Team = team, Leader = leader });
+
+        await new AuthStore(Src).AnonymizeUserAsync(leader, DateTime.UtcNow, CancellationToken.None);
+
+        var host = await ScalarAsync<Guid>("SELECT host_user_id FROM teams WHERE id = @Id", new { Id = team });
+        Assert.Contains(host, new[] { a, b });
+        Assert.Equal(host, await ScalarAsync<Guid>(
+            "SELECT leader_user_id FROM tournament_date_confirmations WHERE team_id = @Id", new { Id = team }));
+        var other = host == a ? b : a;
+        Assert.Equal("Agora és o líder", await ScalarAsync<string>(
+            "SELECT data->>'title' FROM notifications WHERE user_id = @U AND type = 'now_leader'", new { U = host }));
+        Assert.Equal("A equipa tem novo líder", await ScalarAsync<string>(
+            "SELECT data->>'title' FROM notifications WHERE user_id = @U AND type = 'now_leader'", new { U = other }));
+        Assert.Equal(2, await ScalarAsync<int>("SELECT count(*)::int FROM team_members WHERE team_id = @Id", new { Id = team }));
+    }
+
+    [PgFact]
+    public async Task Deleting_the_account_of_a_leader_alone_in_the_team_removes_the_team()
+    {
+        var t = await Seed.TournamentAsync(Src);
+        var leader = await Seed.UserAsync(Src);
+        var team = await Seed.TeamAsync(Src, t, leader);
+
+        await new AuthStore(Src).AnonymizeUserAsync(leader, DateTime.UtcNow, CancellationToken.None);
+
+        Assert.Equal(0, await ScalarAsync<int>("SELECT count(*)::int FROM teams WHERE id = @Id", new { Id = team }));
+    }
 }

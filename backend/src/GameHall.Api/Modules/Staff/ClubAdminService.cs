@@ -1,3 +1,4 @@
+using GameHall.Api.Modules.Geo;
 using Dapper;
 using GameHall.Api.Common;
 using Npgsql;
@@ -85,6 +86,38 @@ public sealed class ClubAdminService(NpgsqlDataSource db, StaffAudit audit, Staf
         var district = Place(req.District, "district", "o distrito");
         var municipality = Place(req.Municipality, "municipality", "o concelho");
         var parish = Place(req.Parish, "parish", "a freguesia");
+        if (!fields.ContainsKey("district") && PortugalGeo.Districts.FirstOrDefault(d => string.Equals(d.Name, district, StringComparison.OrdinalIgnoreCase)) is { } known)
+        {
+            district = known.Name;
+            if (!fields.ContainsKey("municipality"))
+            {
+                var m = known.Municipalities.FirstOrDefault(x => string.Equals(x, municipality, StringComparison.OrdinalIgnoreCase));
+                if (m is null)
+                {
+                    fields["municipality"] = ["Escolhe um concelho deste distrito."];
+                }
+                else
+                {
+                    municipality = m;
+                    if (!fields.ContainsKey("parish") && PortugalParishes.Default.For(district, municipality).Count > 0)
+                    {
+                        var p = PortugalParishes.Default.Canonical(district, municipality, parish);
+                        if (p is null)
+                        {
+                            fields["parish"] = ["Escolhe uma freguesia deste concelho."];
+                        }
+                        else
+                        {
+                            parish = p;
+                        }
+                    }
+                }
+            }
+        }
+        else if (!fields.ContainsKey("district"))
+        {
+            fields["district"] = ["Escolhe um distrito da lista."];
+        }
         if (fields.Count > 0)
         {
             return Fail<CreatedClubDto>(ApiError.Validation(fields));

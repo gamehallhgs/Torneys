@@ -62,8 +62,17 @@ public static class NotificationTypes
     /// <summary>O torneio foi cancelado pela organização. Push e email. Fase 12c-3.</summary>
     public const string TournamentCancelled = "tournament_cancelled";
 
+    /// <summary>O gestor alterou o torneio (datas, preço, local, regras…) antes do primeiro pagamento. Push e central (sem email). Fase 13c-2.</summary>
+    public const string TournamentChanged = "tournament_changed";
+
+    /// <summary>O gestor cancelou o torneio antes de haver pagamentos (como apagá-lo). Push e central (sem email). Fase 13c-3.</summary>
+    public const string TournamentRemoved = "tournament_removed";
+
+    /// <summary>O gestor mudou as datas do torneio (depois de pagamentos): o líder confirma se a equipa continua. Push e central (sem email). Fase 13d-2.</summary>
+    public const string DatesConfirmation = "dates_confirmation";
+
     /// <summary>Notificações sobre um torneio ou jogo (e não sobre uma equipa): guardam <see cref="InfoEventData"/>.</summary>
-    public static readonly string[] InfoTypes = [VotingOpened, VotingSecondRound, VotingResults, GameStarting, GameChanged, TournamentSuspended, TournamentResumed, TournamentCancelled];
+    public static readonly string[] InfoTypes = [VotingOpened, VotingSecondRound, VotingResults, GameStarting, GameChanged, TournamentSuspended, TournamentResumed, TournamentCancelled, TournamentChanged, TournamentRemoved, DatesConfirmation];
 
     /// <summary>
     /// Quais geram push no telemóvel (se o utilizador não o desligou). Convite, pedido, equipa confirmada, vaga
@@ -72,7 +81,7 @@ public static class NotificationTypes
     public static readonly string[] PushTypes =
     [
         TeamInvite, JoinRequest, TeamConfirmed, SlotReserved, ReservationExpiring, ReservationExpired,
-        GameStarting, GameChanged, TournamentSuspended, TournamentResumed, TournamentCancelled
+        GameStarting, GameChanged, TournamentSuspended, TournamentResumed, TournamentCancelled, TournamentChanged, TournamentRemoved, DatesConfirmation
     ];
 
     /// <summary>Quais geram também email: falta 5 minutos (se ainda não pagou), equipa confirmada, vaga reservada e torneio suspenso/retomado.</summary>
@@ -91,7 +100,7 @@ public sealed record TeamEventData(
     Guid TeamId, string TeamName, string ColorHex, string TournamentName, string Title, string Message);
 
 /// <summary>Dados de uma notificação de torneio/jogo (texto já composto). GameId só nos avisos de jogo.</summary>
-public sealed record InfoEventData(Guid TournamentId, string TournamentName, Guid? GameId, string Title, string Message);
+public sealed record InfoEventData(Guid TournamentId, string TournamentName, Guid? GameId, string Title, string Message, Guid? ConfirmationId = null);
 
 public sealed class RawNotificationRow
 {
@@ -144,7 +153,8 @@ public sealed record TeamEventDto(
 
 /// <summary>Aviso sobre um torneio/jogo. TournamentExists = o torneio ainda existe (dá para o abrir).</summary>
 public sealed record InfoEventDto(
-    Guid TournamentId, string TournamentName, Guid? GameId, string Title, string Message, bool TournamentExists);
+    Guid TournamentId, string TournamentName, Guid? GameId, string Title, string Message, bool TournamentExists,
+    Guid? ConfirmationId = null, string? ConfirmationStatus = null, DateTime? ConfirmationDeadline = null);
 
 public sealed record NotificationDto(
     Guid Id, string Type, DateTime CreatedAt, bool Read,

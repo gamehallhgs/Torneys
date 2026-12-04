@@ -8,14 +8,20 @@ public sealed class AdminTournamentRow
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
     public string OrganizerName { get; set; } = "";
+    public Guid ClubId { get; set; }
+    public string? District { get; set; }
+    public string? Municipality { get; set; }
     public string Status { get; set; } = "";
     public bool Suspended { get; set; }
     public DateTime? SuspendedAt { get; set; }
     public string? SuspensionReason { get; set; }
     public DateOnly StartsOn { get; set; }
     public DateOnly EndsOn { get; set; }
+    public DateTime? RegistrationOpensAt { get; set; }
     public DateTime RegistrationClosesAt { get; set; }
     public int TeamsRegistered { get; set; }
+    public bool HasPayments { get; set; }
+    public bool ClubSuspended { get; set; }
 }
 
 public sealed class RefundDueRow
@@ -40,10 +46,11 @@ public static class TournamentAdminEndpoints
             await using var conn = await db.OpenConnectionAsync(ct);
             var rows = await conn.QueryAsync<AdminTournamentRow>(new CommandDefinition(
                 """
-                SELECT t.id, t.name, t.organizer_name, t.status, (t.suspended_at IS NOT NULL) AS suspended, t.suspended_at,
-                       t.suspension_reason, t.starts_on, t.ends_on, t.registration_closes_at,
-                       (SELECT count(*)::int FROM teams x WHERE x.tournament_id = t.id) AS teams_registered
-                FROM tournaments t
+                SELECT t.id, t.name, c.name AS organizer_name, t.club_id, t.district, t.municipality, t.status, (t.suspended_at IS NOT NULL) AS suspended, t.suspended_at,
+                       t.suspension_reason, t.starts_on, t.ends_on, t.registration_opens_at, t.registration_closes_at,
+                       (SELECT count(*)::int FROM teams x WHERE x.tournament_id = t.id) AS teams_registered,
+                       (t.first_payment_at IS NOT NULL) AS has_payments, (c.status = 'suspended') AS club_suspended
+                FROM tournaments t JOIN clubs c ON c.id = t.club_id
                 WHERE t.status <> 'draft'
                 ORDER BY t.starts_on DESC, t.name, t.id
                 """,

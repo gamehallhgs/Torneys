@@ -37,6 +37,18 @@ export async function apiFetch<T>(path: string, init: { method?: string; body?: 
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   })
 
+  return handle<T>(res)
+}
+
+/** Envia um ficheiro como corpo do pedido (ex.: a capa do torneio). O tipo vem do próprio ficheiro. */
+export async function apiUpload<T>(path: string, file: Blob, method = 'PUT'): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': file.type || 'application/octet-stream' }
+  if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+  const res = await fetch(path, { method, headers, credentials: 'same-origin', body: file })
+  return handle<T>(res)
+}
+
+async function handle<T>(res: Response): Promise<T> {
   const text = await res.text()
   let json: unknown = null
   if (text) {

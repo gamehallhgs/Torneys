@@ -134,7 +134,8 @@ public sealed class VotingService(
         if (t.Format == "league")
         {
             var (teams, rows, cards) = await games.StandingsDataAsync(t.Id, ct);
-            var groups = StandingsCalculator.BuildGroups(t.Format, teams, rows, cards, t.Tiebreakers);
+            var decisions = await games.TieDecisionsAsync(t.Id, ct);
+            var groups = StandingsCalculator.BuildGroups(t.Format, teams, rows, cards, t.Tiebreakers, t.NeutralField, decisions);
             return groups.Count == 0 ? [] : PodiumCalculator.FromStandings(groups[0].Rows);
         }
 

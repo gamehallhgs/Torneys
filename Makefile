@@ -18,6 +18,8 @@ help:
 	@echo "make seed-remove - apaga SÓ os dados de demonstração"
 	@echo "make pay-sim TEAM=\"Nome\" - (testes) paga por todos os jogadores de uma equipa com vaga reservada (confirma-a)"
 	@echo "make team-sim ACTION=ready|expire|release|full|status TEAM=\"Nome\" TORNEIO=\"parte do nome\" - (testes) preparar, expirar reserva, libertar vaga, encher torneio"
+	@echo "make team-sim ACTION=fill TEAM=\"Nome\" [TO=max] - (testes) junta jogadores falsos à equipa até ao mínimo (ou máximo) e prepara-os"
+	@echo "make team-sim ACTION=fill-all TORNEIO=\"parte do nome\" [ESTADO=formacao|fila|a_pagar|confirmada] - (testes) cria as equipas que faltam, completas"
 	@echo "make invite-sim TEAM=\"Nome\" TORNEIO=\"parte do nome\" EMAIL=a@b.pt - (testes) a equipa convida essa conta"
 	@echo "make test   - corre os testes do backend (usa a imagem .NET, não precisas do SDK). Os de integração aparecem como skipped."
 	@echo "make test-integration - corre também os testes de integração com um PostgreSQL de verdade (precisa do Docker a correr)"
@@ -64,7 +66,7 @@ pay-sim:
 
 team-sim:
 	@test -n "$(ACTION)" || (echo 'Uso: make team-sim ACTION=ready|expire|release|full|status TEAM="Nome" TORNEIO="parte do nome"' && exit 1)
-	docker compose exec -T postgres psql -U gamehall -d gamehall -v ON_ERROR_STOP=1 -v action="$(ACTION)" -v team="$(TEAM)" -v tournament="$(TORNEIO)" < backend/seed/dev_team_sim.sql
+	docker compose exec -T postgres psql -U gamehall -d gamehall -v ON_ERROR_STOP=1 -v action="$(ACTION)" -v team="$(TEAM)" -v tournament="$(TORNEIO)" -v estado="$(ESTADO)" -v to="$(TO)" < backend/seed/dev_team_sim.sql
 
 fix-genders:
 	docker compose exec -T postgres psql -U gamehall -d gamehall -v ON_ERROR_STOP=1 < backend/seed/fix_genders_until_2026_10_29.sql

@@ -127,6 +127,9 @@ class TournamentEventInfo {
     required this.message,
     required this.tournamentExists,
     this.gameId,
+    this.confirmationId,
+    this.confirmationStatus,
+    this.confirmationDeadline,
   });
 
   final String tournamentId;
@@ -136,6 +139,13 @@ class TournamentEventInfo {
   final String message;
   final bool tournamentExists;
 
+  /// Só em «dates_confirmation»: o líder confirma se a equipa continua com as novas datas.
+  final String? confirmationId;
+  final String? confirmationStatus;
+  final DateTime? confirmationDeadline;
+
+  bool get confirmationPending => confirmationId != null && confirmationStatus == 'pending';
+
   factory TournamentEventInfo.fromJson(Map<String, dynamic> j) => TournamentEventInfo(
         tournamentId: j['tournamentId'].toString(),
         tournamentName: (j['tournamentName'] ?? '').toString(),
@@ -143,6 +153,9 @@ class TournamentEventInfo {
         title: (j['title'] ?? '').toString(),
         message: (j['message'] ?? '').toString(),
         tournamentExists: j['tournamentExists'] == true,
+        confirmationId: j['confirmationId']?.toString(),
+        confirmationStatus: j['confirmationStatus']?.toString(),
+        confirmationDeadline: j['confirmationDeadline'] == null ? null : DateTime.parse(j['confirmationDeadline'].toString()).toLocal(),
       );
 }
 
@@ -178,6 +191,9 @@ class AppNotification {
   static const tournamentSuspended = 'tournament_suspended';
   static const tournamentResumed = 'tournament_resumed';
   static const tournamentCancelled = 'tournament_cancelled';
+  static const tournamentChanged = 'tournament_changed';
+  static const tournamentRemoved = 'tournament_removed';
+  static const datesConfirmation = 'dates_confirmation';
 
   /// Avisos sobre um torneio/jogo (guardam [info]).
   static const infoTypes = {
@@ -189,6 +205,9 @@ class AppNotification {
     tournamentSuspended,
     tournamentResumed,
     tournamentCancelled,
+    tournamentChanged,
+    tournamentRemoved,
+    datesConfirmation,
   };
 
   static const eventTypes = {
@@ -247,6 +266,14 @@ class NotificationList {
 
 class NotificationLabels {
   NotificationLabels._();
+
+  /// Resultado de uma confirmação de novas datas já respondida (ou expirada).
+  static String datesOutcome(String status) => switch (status) {
+        'confirmed' => 'Confirmaste: a equipa continua.',
+        'declined' => 'A equipa saiu do torneio (reembolso total registado).',
+        'expired' => 'O prazo acabou: a equipa saiu do torneio (reembolso total registado).',
+        _ => '',
+      };
 
   /// "agora", "há 5 min", "há 3 h", "há 2 dias" (e a data a partir de uma semana).
   static String ago(DateTime t, {DateTime? now}) {

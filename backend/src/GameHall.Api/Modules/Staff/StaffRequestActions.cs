@@ -17,6 +17,21 @@ public interface IStaffRequestAction
     /// <summary>Sobre o quê atua: uma conta de staff (por defeito), um clube ou um torneio.</summary>
     string TargetType => TargetTypes.Staff;
 
+    /// <summary>
+    /// Pedido aberto por um GESTOR e decidido por UM admin, sem reautenticação (ex.: recuperar um local arquivado pelo admin).
+    /// Por defeito não: os pedidos são de um admin e precisam de outro, com reautenticação.
+    /// </summary>
+    bool ManagerRequest => false;
+
+    /// <summary>
+    /// Só para pedidos de gestor: o admin que decide tem de se reautenticar (ex.: cancelar com reembolsos). O motor só tem
+    /// aprovação de UM admin; a reautenticação é o reforço que corresponde ao «dois admins» pedido (ver 13d-1).
+    /// </summary>
+    bool ManagerNeedsReauth => false;
+
+    /// <summary>Frase para o email ao gestor quando o pedido é decidido, ex.: «recuperar o local Pavilhão».</summary>
+    string DescribeForRequester(string targetName) => Describe(targetName);
+
     /// <summary>Frase para o email aos outros admins, ex.: «repor o MFA de Ana».</summary>
     string Describe(string targetName);
 

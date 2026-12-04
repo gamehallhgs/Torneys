@@ -1,3 +1,5 @@
+using GameHall.Api.Modules.Notifications;
+using GameHall.Api.Modules.Teams;
 using Dapper;
 using Npgsql;
 
@@ -13,6 +15,12 @@ public enum InsertUserResult
 /// <summary>Acesso à base de dados (SQL explícito com Dapper). Nenhuma regra de negócio aqui.</summary>
 public sealed class AuthStore(NpgsqlDataSource db)
 {
+    private sealed class NewLeader
+    {
+        public Guid UserId { get; set; }
+        public string DisplayName { get; set; } = "";
+    }
+
     // ---------- Utilizadores ----------
 
     public async Task<User?> FindUserByEmailAsync(string email, CancellationToken ct)
@@ -153,18 +161,53 @@ public sealed class AuthStore(NpgsqlDataSource db)
             "UPDATE refresh_tokens SET revoked_at = @Now WHERE user_id = @UserId AND revoked_at IS NULL",
             new { UserId = userId, Now = now }, tx, cancellationToken: ct));
 
-        // Equipas: o líder que sai passa o cargo ao membro mais antigo; equipas que ficam sem ninguém desaparecem.
-        await conn.ExecuteAsync(new CommandDefinition(
+        // Equipas: o líder que sai passa o cargo a outro membro escolhido ao acaso; as confirmações de datas
+        // pendentes passam com ele; o novo líder e os restantes membros são avisados. Equipas que ficam sem
+        // ninguém desaparecem (mais abaixo).
+        var hosted = (await conn.QueryAsync<Guid>(new CommandDefinition(
             """
-            UPDATE teams t
-            SET host_user_id = (
-                SELECT m.user_id FROM team_members m
-                WHERE m.team_id = t.id AND m.user_id <> @UserId
-                ORDER BY m.joined_at LIMIT 1)
+            SELECT t.id FROM teams t
             WHERE t.host_user_id = @UserId
               AND EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id AND m.user_id <> @UserId)
             """,
-            new { UserId = userId }, tx, cancellationToken: ct));
+            new { UserId = userId }, tx, cancellationToken: ct))).ToList();
+
+        foreach (var teamId in hosted)
+        {
+            var newHost = await conn.QuerySingleAsync<NewLeader>(new CommandDefinition(
+                """
+                SELECT m.user_id AS user_id, u.display_name AS display_name
+                FROM team_members m JOIN users u ON u.id = m.user_id
+                WHERE m.team_id = @TeamId AND m.user_id <> @UserId
+                ORDER BY random() LIMIT 1
+                """,
+                new { TeamId = teamId, UserId = userId }, tx, cancellationToken: ct));
+
+            await conn.ExecuteAsync(new CommandDefinition(
+                "UPDATE teams SET host_user_id = @Host WHERE id = @TeamId",
+                new { Host = newHost.UserId, TeamId = teamId }, tx, cancellationToken: ct));
+
+            await conn.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE tournament_date_confirmations SET leader_user_id = @Host
+                WHERE team_id = @TeamId AND status = 'pending' AND leader_user_id = @UserId
+                """,
+                new { Host = newHost.UserId, TeamId = teamId, UserId = userId }, tx, cancellationToken: ct));
+
+            await TeamNotifier.NotifyUserAsync(
+                conn, tx, newHost.UserId, teamId, NotificationTypes.NowLeader, NotificationTexts.NowLeaderTitle,
+                NotificationTexts.NowLeaderText);
+
+            var others = await conn.QueryAsync<Guid>(new CommandDefinition(
+                "SELECT user_id FROM team_members WHERE team_id = @TeamId AND user_id NOT IN (@UserId, @Host)",
+                new { TeamId = teamId, UserId = userId, Host = newHost.UserId }, tx, cancellationToken: ct));
+            foreach (var other in others)
+            {
+                await TeamNotifier.NotifyUserAsync(
+                    conn, tx, other, teamId, NotificationTypes.NowLeader, NotificationTexts.LeaderChangedTitle,
+                    (team, tournament) => NotificationTexts.LeaderChangedText(team, tournament, newHost.DisplayName));
+            }
+        }
 
         await conn.ExecuteAsync(new CommandDefinition(
             "DELETE FROM teams WHERE host_user_id = @UserId AND NOT is_demo",

@@ -1,14 +1,46 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import { AppShell } from '@/components/AppShell'
 import { Field } from '@/components/Field'
+import { FilterPanel, PlaceFilter, ToggleGroup } from '@/components/FilterBar'
+import { Link } from 'react-router-dom'
 import { SuspendBox } from '@/components/SuspendBox'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { admin, formatDate, type ClubSummary, type CreateClubInput } from '@/lib/admin'
+import {
+  admin, formatDate, geo, matchesClub, NO_CLUB_FILTERS, type ClubFilters, type ClubSummary, type CreateClubInput,
+} from '@/lib/admin'
 import { ApiError, errorMessage } from '@/lib/api'
+import { useDistricts } from '@/lib/useDistricts'
 
 const EMPTY: CreateClubInput = { name: '', contactEmail: '', district: '', municipality: '', parish: '', managerEmail: '' }
+
+function SelectField({
+  label, value, options, errors, disabled, onChange,
+}: { label: string; value: string; options: string[]; errors?: string[]; disabled?: boolean; onChange: (value: string) => void }) {
+  const id = useId()
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-sm font-medium">{label}</label>
+      <select
+        id={id}
+        className="h-9 rounded-md border border-border bg-background px-3 text-sm"
+        value={value}
+        disabled={disabled}
+        aria-invalid={errors?.length ? true : undefined}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">Escolher…</option>
+        {options.map((o) => (
+          <option key={o} value={o}>{o}</option>
+        ))}
+      </select>
+      {errors?.map((m) => (
+        <p key={m} className="text-sm text-destructive">{m}</p>
+      ))}
+    </div>
+  )
+}
 
 function NewClubForm({ onCreated, onCancel }: { onCreated: (message: string) => void; onCancel: () => void }) {
   const [form, setForm] = useState<CreateClubInput>(EMPTY)
@@ -17,6 +49,26 @@ function NewClubForm({ onCreated, onCancel }: { onCreated: (message: string) => 
   const [busy, setBusy] = useState(false)
 
   const set = (k: keyof CreateClubInput) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value })
+  const districts = useDistricts()
+  const [parishes, setParishes] = useState<{ key: string; items: string[] }>({ key: '', items: [] })
+  const parishKey = `${form.district}|${form.municipality}`
+  useEffect(() => {
+    if (!form.district || !form.municipality) return
+    let stale = false
+    geo
+      .parishes(form.district, form.municipality)
+      .then((r) => {
+        if (!stale) setParishes({ key: parishKey, items: r.items })
+      })
+      .catch(() => {
+        if (!stale) setParishes({ key: parishKey, items: [] })
+      })
+    return () => {
+      stale = true
+    }
+  }, [form.district, form.municipality, parishKey])
+  const parishList = parishes.key === parishKey ? parishes.items : []
+  const municipalities = districts.find((d) => d.name === form.district)?.municipalities ?? []
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -45,9 +97,24 @@ function NewClubForm({ onCreated, onCancel }: { onCreated: (message: string) => 
         <Field label="Nome do clube" value={form.name} onChange={set('name')} errors={fields.name} />
         <Field label="Email de contacto do clube" type="email" value={form.contactEmail} onChange={set('contactEmail')} errors={fields.contactEmail} />
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Distrito" value={form.district} onChange={set('district')} errors={fields.district} />
-          <Field label="Concelho" value={form.municipality} onChange={set('municipality')} errors={fields.municipality} />
-          <Field label="Freguesia" value={form.parish} onChange={set('parish')} errors={fields.parish} />
+          {districts.length > 0 ? (
+            <>
+              <SelectField label="Distrito" value={form.district} errors={fields.district} options={districts.map((d) => d.name)}
+                onChange={(v) => setForm({ ...form, district: v, municipality: '', parish: '' })} />
+              <SelectField label="Concelho" value={form.municipality} errors={fields.municipality} options={municipalities} disabled={!form.district}
+                onChange={(v) => setForm({ ...form, municipality: v, parish: '' })} />
+            </>
+          ) : (
+            <>
+              <Field label="Distrito" value={form.district} onChange={set('district')} errors={fields.district} />
+              <Field label="Concelho" value={form.municipality} onChange={set('municipality')} errors={fields.municipality} />
+            </>
+          )}
+          {parishList.length > 0 ? (
+            <SelectField label="Freguesia" value={form.parish} errors={fields.parish} options={parishList} onChange={(v) => setForm({ ...form, parish: v })} />
+          ) : (
+            <Field label="Freguesia" value={form.parish} onChange={set('parish')} errors={fields.parish} />
+          )}
         </div>
         <Field label="Email do gestor a convidar" type="email" value={form.managerEmail} onChange={set('managerEmail')} errors={fields.managerEmail} />
         <p className="text-sm text-muted-foreground">O gestor recebe um convite válido 72 horas para escolher o nome e a palavra-passe.</p>
@@ -132,7 +199,13 @@ function ClubCard({ club, onChanged }: { club: ClubSummary; onChanged: (message:
         <div>
           <Button variant="outline" size="sm" onClick={() => setAsking(true)}>
             {club.status === 'suspended' ? 'Reativar clube' : 'Suspender clube'}
-          </Button>
+          </Button>{' '}
+          <Link className="text-sm underline" to={`/auditoria?clubId=${club.id}`}>
+            Ver auditoria
+          </Link>{' '}
+          <Link className="text-sm underline" to={`/clubes/${club.id}/locais`}>
+            Locais
+          </Link>
         </div>
       )}
       {asking && (
@@ -155,6 +228,8 @@ export default function ClubsPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [tick, setTick] = useState(0)
+  const [filters, setFilters] = useState<ClubFilters>(NO_CLUB_FILTERS)
+  const districts = useDistricts()
 
   useEffect(() => {
     let stale = false
@@ -180,6 +255,8 @@ export default function ClubsPage() {
     setTick((t) => t + 1)
   }
 
+  const shown = (clubs ?? []).filter((c) => matchesClub(c, filters))
+
   return (
     <AppShell>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -191,7 +268,37 @@ export default function ClubsPage() {
       {creating && <NewClubForm onCreated={changed} onCancel={() => setCreating(false)} />}
       {clubs === null && !error && <p className="text-sm text-muted-foreground">A carregar…</p>}
       {clubs?.length === 0 && <p className="text-sm text-muted-foreground">Ainda não há clubes. Cria o primeiro.</p>}
-      {clubs?.map((c) => <ClubCard key={c.id} club={c} onChanged={changed} />)}
+      {clubs && clubs.length > 0 && (
+        <FilterPanel
+          shown={shown.length}
+          total={clubs.length}
+          active={JSON.stringify(filters) !== JSON.stringify(NO_CLUB_FILTERS)}
+          onClear={() => setFilters(NO_CLUB_FILTERS)}
+        >
+          <ToggleGroup
+            label="Estado do clube"
+            options={[{ value: 'active', label: 'Ativos' }, { value: 'suspended', label: 'Suspensos' }]}
+            selected={filters.statuses}
+            onChange={(statuses) => setFilters((f) => ({ ...f, statuses }))}
+          />
+          <ToggleGroup
+            label="Gestor"
+            options={[{ value: 'manager', label: 'Com gestor' }, { value: 'invited', label: 'Convite pendente' }, { value: 'none', label: 'Sem gestor nem convite' }]}
+            selected={filters.managers}
+            onChange={(managers) => setFilters((f) => ({ ...f, managers }))}
+          />
+          <PlaceFilter
+            idPrefix="c"
+            districts={districts}
+            district={filters.district}
+            municipality={filters.municipality}
+            onChange={(district, municipality) => setFilters((f) => ({ ...f, district, municipality }))}
+          />
+          <Field label="Pesquisar (nome)" value={filters.text} onChange={(e) => setFilters((f) => ({ ...f, text: e.target.value }))} />
+        </FilterPanel>
+      )}
+      {clubs && clubs.length > 0 && shown.length === 0 && <p className="text-sm text-muted-foreground">Nenhum clube com estes filtros.</p>}
+      {shown.map((c) => <ClubCard key={c.id} club={c} onChanged={changed} />)}
     </AppShell>
   )
 }

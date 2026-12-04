@@ -33,20 +33,24 @@ class GameLabels {
 }
 
 class GameTeam {
-  const GameTeam({this.id, this.name, this.colorHex});
+  const GameTeam({this.id, this.name, this.colorHex, this.source});
 
   final String? id;
   final String? name;
   final String? colorHex;
 
+  /// De onde vem a equipa enquanto não se sabe («1.º Grupo A», «Vencedor do jogo 5»).
+  final String? source;
+
   bool get isKnown => id != null;
-  String get label => name ?? 'A definir';
+  String get label => name ?? source ?? 'A definir';
   Color get color => colorHex == null ? const Color(0xFF6F6F6F) : colorFromHex(colorHex!);
 
-  factory GameTeam.fromJson(Map<String, dynamic>? j) => GameTeam(
+  factory GameTeam.fromJson(Map<String, dynamic>? j, {String? source}) => GameTeam(
         id: j?['id']?.toString(),
         name: j?['name'] as String?,
         colorHex: j?['colorHex'] as String?,
+        source: source,
       );
 }
 
@@ -68,6 +72,8 @@ class Game {
     required this.homePenalties,
     required this.awayPenalties,
     required this.highlightsCount,
+    this.leg = 0,
+    this.tieNumber,
   });
 
   final String id;
@@ -86,6 +92,15 @@ class Game {
   final int? homePenalties;
   final int? awayPenalties;
   final int highlightsCount;
+
+  /// 0 = jogo único, 1 = ida, 2 = volta.
+  final int leg;
+
+  /// Confronto da eliminatória a que o jogo pertence (ida e volta partilham o número).
+  final int? tieNumber;
+
+  /// «Ida» / «Volta» (null em jogo único).
+  String? get legLabel => switch (leg) { 1 => 'Ida', 2 => 'Volta', _ => null };
 
   bool get isKnockout => stage == 'round' || stage == 'third_place';
   bool get isLive => status == 'running';
@@ -125,6 +140,7 @@ class Game {
     final parts = <String>[
       if (groupName != null && groupName!.isNotEmpty) groupName!,
       roundLabel ?? GameLabels.stage(stage),
+      if (legLabel != null) legLabel!,
     ];
     return parts.join(' · ');
   }
@@ -141,13 +157,17 @@ class Game {
             : DateTime.parse(j['scheduledAt'].toString()).toLocal(),
         fieldName: j['fieldName'] as String?,
         status: (j['status'] ?? '').toString(),
-        home: GameTeam.fromJson(j['home'] is Map ? Map<String, dynamic>.from(j['home'] as Map) : null),
-        away: GameTeam.fromJson(j['away'] is Map ? Map<String, dynamic>.from(j['away'] as Map) : null),
+        home: GameTeam.fromJson(j['home'] is Map ? Map<String, dynamic>.from(j['home'] as Map) : null,
+            source: j['homeSource'] as String?),
+        away: GameTeam.fromJson(j['away'] is Map ? Map<String, dynamic>.from(j['away'] as Map) : null,
+            source: j['awaySource'] as String?),
         homeGoals: (j['homeGoals'] as num?)?.toInt(),
         awayGoals: (j['awayGoals'] as num?)?.toInt(),
         homePenalties: (j['homePenalties'] as num?)?.toInt(),
         awayPenalties: (j['awayPenalties'] as num?)?.toInt(),
         highlightsCount: (j['highlightsCount'] as num?)?.toInt() ?? 0,
+        leg: (j['leg'] as num?)?.toInt() ?? 0,
+        tieNumber: (j['tieNumber'] as num?)?.toInt(),
       );
 }
 
@@ -297,7 +317,15 @@ class StandingRow {
     required this.points,
     required this.yellowCards,
     required this.redCards,
+    this.tied = false,
+    this.decided = false,
   });
+
+  /// Empate total que o gestor ainda não decidiu.
+  final bool tied;
+
+  /// Ordem decidida à mão pelo gestor.
+  final bool decided;
 
   final int position;
   final String teamId;
@@ -336,6 +364,8 @@ class StandingRow {
       points: n('points'),
       yellowCards: n('yellowCards'),
       redCards: n('redCards'),
+      tied: j['tied'] == true,
+      decided: j['decided'] == true,
     );
   }
 }
@@ -423,12 +453,53 @@ class TournamentStats {
 }
 
 /// Ronda de eliminatórias para desenhar o quadro.
+/// Um confronto no quadro: 1 jogo, ou 2 (ida e volta) numa só caixa.
+class BracketTie {
+  const BracketTie(this.games);
+
+  final List<Game> games;
+
+  bool get isTwoLegs => games.length > 1;
+  Game get first => games.first;
+
+  /// Golos de uma equipa em cada jogo, pela ordem ida, volta (null = ainda sem resultado).
+  /// [home] é a equipa que joga em casa na ida.
+  List<int?> goalsOf({required bool home}) => [
+        for (final g in games)
+          g.hasScore
+              ? ((g.home.id == first.home.id) == home ? g.homeGoals : g.awayGoals)
+              : null,
+      ];
+}
+
 class BracketRound {
   const BracketRound({required this.number, required this.label, required this.games});
 
   final int number;
   final String label;
   final List<Game> games;
+
+  /// Os jogos agrupados em confrontos: ida e volta do mesmo confronto ficam juntos.
+  List<BracketTie> get ties {
+    final result = <BracketTie>[];
+    final byTie = <int, List<Game>>{};
+    for (final g in games) {
+      final t = g.tieNumber;
+      if (g.leg == 0 || t == null) {
+        result.add(BracketTie([g]));
+      } else if (byTie.containsKey(t)) {
+        byTie[t]!.add(g);
+      } else {
+        final list = [g];
+        byTie[t] = list;
+        result.add(BracketTie(list));
+      }
+    }
+    for (final t in result) {
+      t.games.sort((a, b) => a.leg.compareTo(b.leg));
+    }
+    return result;
+  }
 }
 
 /// Agrupa os jogos de eliminatórias por ronda (a final fica na última coluna).

@@ -197,6 +197,69 @@ public class AuthorizationHttpTests : IAsyncLifetime
     }
 
     [PgFact]
+    public async Task The_tournament_cover_needs_a_session_and_the_summary_says_whether_there_is_one()
+    {
+        var u = await Seed.UserAsync(_db.Source);
+        var t = await Seed.TournamentAsync(_db.Source);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Client().GetAsync($"/api/v1/tournaments/{t}/cover")).StatusCode);
+        var none = await Client(u).GetAsync($"/api/v1/tournaments/{t}/cover?size=thumb");
+        Assert.Equal(HttpStatusCode.NotFound, none.StatusCode);
+        Assert.Contains("cover_not_found", await none.Content.ReadAsStringAsync());
+        Assert.Contains("\"hasCover\":false", await Client(u).GetStringAsync($"/api/v1/tournaments/{t}"));
+
+        await Dapper.SqlMapper.ExecuteAsync(
+            await _db.Source.OpenConnectionAsync(), "UPDATE tournaments SET cover_key = @K WHERE id = @Id", new { K = Guid.NewGuid(), Id = t });
+        Assert.Contains("\"hasCover\":true", await Client(u).GetStringAsync($"/api/v1/tournaments/{t}"));
+        // A chave existe mas o ficheiro não: responde 404, não rebenta.
+        Assert.Equal(HttpStatusCode.NotFound, (await Client(u).GetAsync($"/api/v1/tournaments/{t}/cover")).StatusCode);
+    }
+
+    [PgFact]
+    public async Task The_tournament_detail_lists_the_other_venues_in_order()
+    {
+        var u = await Seed.UserAsync(_db.Source);
+        var t = await Seed.TournamentAsync(_db.Source);
+        Assert.Contains("\"otherVenues\":[]", await Client(u).GetStringAsync($"/api/v1/tournaments/{t}"));
+
+        var conn = await _db.Source.OpenConnectionAsync();
+        foreach (var (name, pos) in new[] { ("Campo B", 1), ("Pavilhão A", 0) })
+        {
+            await Dapper.SqlMapper.ExecuteAsync(conn,
+                """
+                WITH v AS (
+                  INSERT INTO venues (id, club_id, name, address, district, municipality)
+                  SELECT gen_random_uuid(), club_id, @Name, 'Rua do Desporto 12', 'Porto', 'Matosinhos' FROM tournaments WHERE id = @T
+                  RETURNING id)
+                INSERT INTO tournament_extra_venues (tournament_id, venue_id, position) SELECT @T, id, @Pos FROM v
+                """,
+                new { T = t, Name = name, Pos = (short)pos });
+        }
+
+        var json = await Client(u).GetStringAsync($"/api/v1/tournaments/{t}");
+        Assert.True(json.IndexOf("Pavilhão A", StringComparison.Ordinal) < json.IndexOf("Campo B", StringComparison.Ordinal));
+        Assert.Contains("\"address\":\"Rua do Desporto 12\"", json);
+    }
+
+    [PgFact]
+    public async Task A_tournament_without_a_maximum_never_shows_as_full_and_reports_no_limit()
+    {
+        var u = await Seed.UserAsync(_db.Source);
+        var t = await Seed.TournamentAsync(_db.Source, maxTeams: 2);
+        await Dapper.SqlMapper.ExecuteAsync(await _db.Source.OpenConnectionAsync(), "UPDATE tournaments SET max_teams = NULL, min_teams = 6 WHERE id = @Id", new { Id = t });
+        // 3 equipas com vaga confirmada: com máximo 2 estaria cheio.
+        for (var i = 0; i < 3; i++)
+        {
+            await Seed.TeamAsync(_db.Source, t, confirmed: true);
+        }
+
+        var json = await Client(u).GetStringAsync($"/api/v1/tournaments/{t}");
+        Assert.Contains("\"maxTeams\":0", json);
+        Assert.Contains("\"minTeams\":6", json);
+        Assert.Contains("\"isFull\":false", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PgFact]
     public async Task Bad_words_are_refused_in_the_display_name()
     {
         var u = await Seed.UserAsync(_db.Source);

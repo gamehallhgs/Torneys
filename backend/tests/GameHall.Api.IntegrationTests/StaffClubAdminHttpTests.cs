@@ -255,6 +255,26 @@ public class StaffClubAdminHttpTests : IAsyncLifetime
     }
 
     [PgFact]
+    public async Task Creating_a_club_only_accepts_districts_and_municipalities_from_the_official_list()
+    {
+        var admin = await SessionAsync("admin");
+        var ok = new { name = "Clube Geo " + Guid.NewGuid().ToString("N")[..6], contactEmail = "c@clube.pt", district = "braga", municipality = "guimarães", parish = "Azurém", managerEmail = $"g{Guid.NewGuid():N}@teste.pt" };
+
+        var badDistrict = await CreateClubAsync(admin, new { ok.name, ok.contactEmail, district = "Atlântida", ok.municipality, ok.parish, ok.managerEmail });
+        Assert.Equal(HttpStatusCode.BadRequest, badDistrict.StatusCode);
+        Assert.True((await JsonOf(badDistrict)).GetProperty("errors").TryGetProperty("district", out _));
+
+        var wrongPair = await CreateClubAsync(admin, new { ok.name, ok.contactEmail, district = "Braga", municipality = "Matosinhos", ok.parish, ok.managerEmail });
+        Assert.Equal(HttpStatusCode.BadRequest, wrongPair.StatusCode);
+        Assert.True((await JsonOf(wrongPair)).GetProperty("errors").TryGetProperty("municipality", out _));
+
+        // a grafia certa é gravada, mesmo que venha em minúsculas
+        Assert.Equal(HttpStatusCode.Created, (await CreateClubAsync(admin, ok)).StatusCode);
+        Assert.Equal("Braga", await ScalarAsync<string>("SELECT district FROM clubs WHERE name = @N", new { N = ok.name }));
+        Assert.Equal("Guimarães", await ScalarAsync<string>("SELECT municipality FROM clubs WHERE name = @N", new { N = ok.name }));
+    }
+
+    [PgFact]
     public async Task Creating_a_club_validates_the_input_and_refuses_repeated_names_and_used_emails()
     {
         var admin = await SessionAsync("admin");

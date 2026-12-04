@@ -44,7 +44,7 @@ export function mockApi(handlers: Record<string, Handler>) {
     vi.fn(async (url: string, init: RequestInit = {}) => {
       const key = `${(init.method ?? 'GET').toUpperCase()} ${url}`
       const headers = (init.headers ?? {}) as Record<string, string>
-      const body = init.body ? JSON.parse(String(init.body)) : undefined
+      const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body ?? undefined
       calls.push({ key, body, headers })
       const h = handlers[key]
       if (!h) throw new Error(`Pedido sem handler: ${key}`)

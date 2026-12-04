@@ -166,15 +166,24 @@ public class StaffSuspensionHttpTests : IAsyncLifetime
         return id;
     }
 
-    private async Task<Guid> TournamentAsync(string status = "registration_open", TimeSpan? closesIn = null) =>
-        await Seed.TournamentAsync(_db.Source, status: status, closesIn: closesIn, finishedAgo: status == "finished" ? TimeSpan.FromDays(1) : null);
+    /// <summary>Torneio de teste. Por defeito já com o 1.º pagamento (só assim se suspende e reembolsa); «paid: false» = ainda sem pagamentos.</summary>
+    private async Task<Guid> TournamentAsync(string status = "registration_open", TimeSpan? closesIn = null, bool paid = true)
+    {
+        var id = await Seed.TournamentAsync(_db.Source, status: status, closesIn: closesIn, finishedAgo: status == "finished" ? TimeSpan.FromDays(1) : null);
+        if (paid)
+        {
+            await SqlAsync("UPDATE tournaments SET first_payment_at = now() WHERE id = @Id", new { Id = id });
+        }
+
+        return id;
+    }
 
     /// <summary>Abre o pedido com o primeiro admin e aprova-o com o segundo.</summary>
-    private async Task<HttpResponseMessage> ApproveAsync(string kind, Guid target, object? extra = null)
+    private async Task<HttpResponseMessage> ApproveAsync(string kind, Guid target, object? extra = null, string reason = "Motivo de teste")
     {
         var a = await SessionAsync("admin");
         var b = await SessionAsync("admin");
-        var res = await CreateAsync(a, kind, target, extra);
+        var res = await CreateAsync(a, kind, target, extra, reason);
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
         var id = (await JsonOf(res)).GetProperty("id").GetGuid();
         return await DecideAsync(b, id, "approve");
@@ -208,6 +217,67 @@ public class StaffSuspensionHttpTests : IAsyncLifetime
         Assert.Equal("active", await ScalarAsync<string>("SELECT status FROM clubs WHERE id = @Id", new { Id = club }));
         Assert.Null(await ScalarAsync<DateTime?>("SELECT suspended_at FROM clubs WHERE id = @Id", new { Id = club }));
         Assert.Equal(1, await AuditCountAsync("club.reactivated"));
+    }
+
+    [PgFact]
+    public async Task Suspending_a_club_suspends_its_active_tournaments_and_reactivating_does_not_resume_them()
+    {
+        var club = await ClubAsync();
+        var other = await ClubAsync();
+        var open = await Seed.TournamentAsync(_db.Source, status: "registration_open", club: club);
+        var ongoing = await Seed.TournamentAsync(_db.Source, status: "ongoing", club: club);
+        var unpaid = await Seed.TournamentAsync(_db.Source, status: "registration_open", club: club);
+        var finished = await Seed.TournamentAsync(_db.Source, status: "finished", finishedAgo: TimeSpan.FromDays(1), club: club);
+        var elsewhere = await Seed.TournamentAsync(_db.Source, status: "registration_open", club: other);
+        await SqlAsync("UPDATE tournaments SET first_payment_at = now() WHERE id = ANY(@Ids)", new { Ids = new[] { open, ongoing, finished, elsewhere } });
+        var player = await Seed.UserAsync(_db.Source);
+        var team = await Seed.TeamAsync(_db.Source, open, player, closedAgo: TimeSpan.FromHours(1), confirmed: true);
+        Assert.NotEqual(Guid.Empty, team);
+        var unpaidPlayer = await Seed.UserAsync(_db.Source);
+        await Seed.TeamAsync(_db.Source, unpaid, unpaidPlayer);
+
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync("club_suspend", club, reason: "Falta de pagamento")).StatusCode);
+
+        Assert.True(await SuspendedAsync(open));
+        Assert.True(await SuspendedAsync(ongoing));
+        Assert.False(await SuspendedAsync(finished));
+        Assert.False(await SuspendedAsync(elsewhere));
+
+        // Sem pagamentos: não fica suspenso, é eliminado (cancelado) e a equipa é avisada com o motivo da suspensão do clube.
+        Assert.False(await SuspendedAsync(unpaid));
+        Assert.Equal("cancelled", await ScalarAsync<string>("SELECT status FROM tournaments WHERE id = @Id", new { Id = unpaid }));
+        Assert.Equal(1, await AuditCountAsync("tournament.cancelled"));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT count(*)::int FROM notifications WHERE user_id = @U AND type = 'tournament_removed'", new { U = unpaidPlayer }));
+        Assert.Contains("eliminado por motivo de suspensão do clube", await ScalarAsync<string>(
+            "SELECT data->>'message' FROM notifications WHERE user_id = @U AND type = 'tournament_removed'", new { U = unpaidPlayer }));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT (after_data->>'tournamentsCancelled')::int FROM staff_audit_log WHERE action = 'club.suspended'"));
+        Assert.Equal("Clube suspenso: Falta de pagamento",
+            await ScalarAsync<string>("SELECT suspension_reason FROM tournaments WHERE id = @Id", new { Id = open }));
+        Assert.Equal(2, await AuditCountAsync("tournament.suspended"));
+        Assert.Equal(2, await ScalarAsync<int>("SELECT count(*)::int FROM staff_audit_log WHERE action = 'tournament.suspended' AND club_id = @C", new { C = club }));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT count(*)::int FROM notifications WHERE user_id = @U AND type = 'tournament_suspended'", new { U = player }));
+        Assert.Equal(2, await ScalarAsync<int>("SELECT (after_data->>'tournamentsSuspended')::int FROM staff_audit_log WHERE action = 'club.suspended'"));
+
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync("club_reactivate", club)).StatusCode);
+        Assert.True(await SuspendedAsync(open));
+        Assert.True(await SuspendedAsync(ongoing));
+    }
+
+    [PgFact]
+    public async Task Every_tournament_belongs_to_a_club_and_shows_the_club_name_as_organizer()
+    {
+        var club = await ClubAsync();
+        var name = await ScalarAsync<string>("SELECT name FROM clubs WHERE id = @Id", new { Id = club });
+        var t = await Seed.TournamentAsync(_db.Source, club: club);
+        var demo = await Seed.TournamentAsync(_db.Source);
+
+        Assert.Equal(club, await ScalarAsync<Guid>("SELECT club_id FROM tournaments WHERE id = @Id", new { Id = t }));
+        Assert.Equal("GameHall (demo)", await ScalarAsync<string>("SELECT c.name FROM tournaments x JOIN clubs c ON c.id = x.club_id WHERE x.id = @Id", new { Id = demo }));
+
+        var admin = await SessionAsync("admin");
+        var json = await JsonOf(await SendAsync(HttpMethod.Get, "/api/v1/staff/tournaments", admin));
+        var item = json.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetGuid() == t);
+        Assert.Equal(name, item.GetProperty("organizerName").GetString());
     }
 
     [PgFact]
@@ -297,6 +367,11 @@ public class StaffSuspensionHttpTests : IAsyncLifetime
         var reserved = await Seed.TeamAsync(_db.Source, t, await Seed.UserAsync(_db.Source), closedAgo: TimeSpan.FromHours(1), reserved: true);
         var demo = await Seed.TeamAsync(_db.Source, t, await Seed.UserAsync(_db.Source), closedAgo: TimeSpan.FromHours(3), confirmed: true, demo: true);
 
+        // Reembolsar só com o torneio suspenso.
+        var first = await SessionAsync("admin");
+        await SessionAsync("admin"); // o pedido só se abre com pelo menos 2 admins ativos
+        Assert.Equal("invalid_target", await CodeOf(await CreateAsync(first, "tournament_cancel", t)));
+        await ApproveAsync("tournament_suspend", t);
         var res = await ApproveAsync("tournament_cancel", t);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.Equal("cancelled", await ScalarAsync<string>("SELECT status FROM tournaments WHERE id = @Id", new { Id = t }));
@@ -336,6 +411,7 @@ public class StaffSuspensionHttpTests : IAsyncLifetime
             await Seed.MemberAsync(_db.Source, total, t, await Seed.UserAsync(_db.Source), paid: true);
         }
 
+        await ApproveAsync("tournament_suspend", t);
         await ApproveAsync("tournament_cancel", t);
 
         Assert.Equal(6003, await ScalarAsync<int>("SELECT amount_cents FROM refunds_due WHERE team_id = @Id", new { Id = split }));
@@ -361,11 +437,105 @@ public class StaffSuspensionHttpTests : IAsyncLifetime
     }
 
     [PgFact]
+    public async Task The_admin_cancels_a_tournament_before_the_first_payment_and_only_then()
+    {
+        var admin = await SessionAsync("admin");
+        var t = await TournamentAsync(paid: false);
+        var player = await Seed.UserAsync(_db.Source);
+        var reserved = await Seed.TeamAsync(_db.Source, t, player, closedAgo: TimeSpan.FromHours(1), reserved: true);
+        var url = $"/api/v1/staff/tournaments/{t}/cancel";
+
+        // Motivo obrigatório; só o admin cancela por aqui.
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, url, admin, new { reason = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Post, url, await SessionAsync("manager"), new { reason = "Motivo válido" })).StatusCode);
+
+        var res = await SendAsync(HttpMethod.Post, url, admin, new { reason = "Duplicado por engano" });
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal("cancelled", await ScalarAsync<string>("SELECT status FROM tournaments WHERE id = @Id", new { Id = t }));
+        Assert.Null(await ScalarAsync<DateTime?>("SELECT reserved_at FROM teams WHERE id = @Id", new { Id = reserved }));
+        Assert.Equal(1, await AuditCountAsync("tournament.cancelled"));
+        Assert.Equal(0, await ScalarAsync<int>("SELECT count(*)::int FROM refunds_due WHERE tournament_id = @Id", new { Id = t }));
+        Assert.Equal(1, await CountAsync(player, "tournament_removed"));
+        Assert.Contains("Duplicado por engano", await ScalarAsync<string>(
+            "SELECT data->>'message' FROM notifications WHERE user_id = @U AND type = 'tournament_removed'", new { U = player }));
+
+        // Já cancelado: recusa.
+        Assert.Equal(HttpStatusCode.Conflict, (await SendAsync(HttpMethod.Post, url, admin, new { reason = "Duplicado por engano" })).StatusCode);
+
+        // Depois do 1.º pagamento já não se cancela: suspende-se e reembolsa-se.
+        var paid = await TournamentAsync();
+        var late = await SendAsync(HttpMethod.Post, $"/api/v1/staff/tournaments/{paid}/cancel", admin, new { reason = "Duplicado por engano" });
+        Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+        Assert.Equal("tournament_has_payments", await CodeOf(late));
+        Assert.Equal("registration_open", await ScalarAsync<string>("SELECT status FROM tournaments WHERE id = @Id", new { Id = paid }));
+    }
+
+    [PgFact]
+    public async Task A_tournament_of_a_suspended_club_cannot_be_resumed_but_can_still_be_refunded()
+    {
+        var club = await ClubAsync();
+        var resumable = await Seed.TournamentAsync(_db.Source, status: "registration_open", club: club);
+        var refundable = await Seed.TournamentAsync(_db.Source, status: "registration_open", club: club);
+        await SqlAsync("UPDATE tournaments SET first_payment_at = now() WHERE id = ANY(@Ids)", new { Ids = new[] { resumable, refundable } });
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync("club_suspend", club, reason: "Falta de pagamento")).StatusCode);
+        Assert.True(await SuspendedAsync(resumable));
+
+        // Clube suspenso: retomar é recusado (ao pedir) e a lista do admin avisa.
+        var a = await SessionAsync("admin");
+        await SessionAsync("admin");
+        var res = await CreateAsync(a, "tournament_resume", resumable);
+        Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
+        Assert.Equal("invalid_target", await CodeOf(res));
+        var items = (await JsonOf(await SendAsync(HttpMethod.Get, "/api/v1/staff/tournaments", a))).GetProperty("items").EnumerateArray().ToList();
+        Assert.True(items.Single(i => i.GetProperty("id").GetGuid() == resumable).GetProperty("clubSuspended").GetBoolean());
+
+        // Um pedido que já estava aberto e é aprovado depois de o clube ser suspenso também falha.
+        await SqlAsync("UPDATE clubs SET status = 'active', suspended_at = NULL WHERE id = @C", new { C = club });
+        var open = await CreateAsync(a, "tournament_resume", resumable, new { registrationClosesAt = DateTime.UtcNow.AddDays(10) });
+        Assert.Equal(HttpStatusCode.Created, open.StatusCode);
+        await SqlAsync("UPDATE clubs SET status = 'suspended', suspended_at = now() WHERE id = @C", new { C = club });
+        var b = await SessionAsync("admin");
+        var late = await DecideAsync(b, (await JsonOf(open)).GetProperty("id").GetGuid(), "approve");
+        Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+        Assert.True(await SuspendedAsync(resumable));
+
+        // Reembolsar continua possível com o clube suspenso.
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync("tournament_cancel", refundable)).StatusCode);
+        Assert.Equal("cancelled", await ScalarAsync<string>("SELECT status FROM tournaments WHERE id = @Id", new { Id = refundable }));
+
+        // Com o clube reativado, retoma-se (outro torneio suspenso do clube).
+        var again = await Seed.TournamentAsync(_db.Source, status: "registration_open", club: club);
+        await SqlAsync("UPDATE tournaments SET first_payment_at = now(), suspended_at = now(), suspended_by = @By, suspension_reason = 'Teste' WHERE id = @Id", new { Id = again, By = a.Id });
+        await SqlAsync("UPDATE clubs SET status = 'active', suspended_at = NULL WHERE id = @C", new { C = club });
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync("tournament_resume", again, new { registrationClosesAt = DateTime.UtcNow.AddDays(10) })).StatusCode);
+        Assert.False(await SuspendedAsync(again));
+    }
+
+    [PgFact]
+    public async Task A_tournament_is_only_suspended_after_the_first_payment()
+    {
+        var a = await SessionAsync("admin");
+        await SessionAsync("admin");
+        var unpaid = await TournamentAsync(paid: false);
+
+        var res = await CreateAsync(a, "tournament_suspend", unpaid);
+        Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
+        Assert.Equal("invalid_target", await CodeOf(res));
+
+        // A lista do admin diz quais já têm pagamentos (decide que botões aparecem).
+        var paid = await TournamentAsync();
+        var items = (await JsonOf(await SendAsync(HttpMethod.Get, "/api/v1/staff/tournaments", a))).GetProperty("items").EnumerateArray().ToList();
+        Assert.False(items.Single(i => i.GetProperty("id").GetGuid() == unpaid).GetProperty("hasPayments").GetBoolean());
+        Assert.True(items.Single(i => i.GetProperty("id").GetGuid() == paid).GetProperty("hasPayments").GetBoolean());
+    }
+
+    [PgFact]
     public async Task Admin_lists_refunds_due_and_others_cannot()
     {
         var admin = await SessionAsync("admin");
         var t = await TournamentAsync();
         await Seed.TeamAsync(_db.Source, t, await Seed.UserAsync(_db.Source), closedAgo: TimeSpan.FromHours(2), confirmed: true);
+        await ApproveAsync("tournament_suspend", t);
         await ApproveAsync("tournament_cancel", t);
 
         var res = await SendAsync(HttpMethod.Get, "/api/v1/staff/refunds", admin);

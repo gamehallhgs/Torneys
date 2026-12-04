@@ -1,3 +1,4 @@
+using GameHall.Api.Modules.Formats;
 using System.Globalization;
 using GameHall.Api.Common;
 
@@ -67,6 +68,19 @@ public static class StaffEndpoints
         g.MapStaffRequestEndpoints();
         g.MapClubAdminEndpoints();
         g.MapTournamentAdminEndpoints();
+        g.MapAuditViewEndpoints();
+        g.MapPlatformSettingsEndpoints();
+        g.MapVenueEndpoints();
+        g.MapTournamentDraftEndpoints();
+        g.MapTournamentPublishEndpoints();
+        g.MapTournamentEditEndpoints();
+        g.MapTournamentAdminCancelEndpoints();
+        g.MapStaffDateConfirmationEndpoints();
+        g.MapFormatsEndpoints();
+        g.MapTournamentGameEndpoints();
+        g.MapDurationEndpoints();
+        g.MapWithdrawalEndpoints();
+        g.MapStandingsEndpoints();
     }
 
     internal static StaffSessionResponse BuildSessionResponse(HttpContext ctx, StaffSessionService sessions, string? state = null)

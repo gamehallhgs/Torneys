@@ -213,4 +213,32 @@ void main() {
       expect(TeamMember.fromJson({'userId': 'u', 'displayName': 'A'}).penalized, isNull);
     });
   });
+
+  group('novas datas do torneio (13d-2)', () {
+    Map<String, dynamic> json({String? status, String? id}) => {
+          'tournamentId': 't1',
+          'tournamentName': 'Taça',
+          'title': 'Confirma as novas datas',
+          'message': 'As datas mudaram.',
+          'tournamentExists': true,
+          if (id != null) 'confirmationId': id,
+          if (status != null) 'confirmationStatus': status,
+          if (status == 'pending') 'confirmationDeadline': '2026-12-01T10:00:00Z',
+        };
+
+    test('é um aviso de torneio e fica por responder enquanto pendente', () {
+      expect(AppNotification.infoTypes, contains('dates_confirmation'));
+      final pending = TournamentEventInfo.fromJson(json(status: 'pending', id: 'c1'));
+      expect(pending.confirmationPending, isTrue);
+      expect(pending.confirmationDeadline, isNotNull);
+      expect(TournamentEventInfo.fromJson(json(status: 'confirmed', id: 'c1')).confirmationPending, isFalse);
+      expect(TournamentEventInfo.fromJson(json()).confirmationPending, isFalse);
+    });
+
+    test('textos do resultado', () {
+      expect(NotificationLabels.datesOutcome('confirmed'), contains('continua'));
+      expect(NotificationLabels.datesOutcome('declined'), contains('reembolso'));
+      expect(NotificationLabels.datesOutcome('expired'), contains('prazo'));
+    });
+  });
 }

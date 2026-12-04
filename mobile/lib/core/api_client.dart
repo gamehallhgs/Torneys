@@ -122,6 +122,9 @@ class ApiClient {
 
   final Dio _dio;
 
+  /// Endereço base da API (usado para carregar imagens protegidas).
+  String get baseUrl => _dio.options.baseUrl;
+
   /// Access token em memória.
   String? accessToken;
 

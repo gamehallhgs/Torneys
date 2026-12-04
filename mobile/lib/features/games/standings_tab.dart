@@ -123,6 +123,17 @@ class _GroupTable extends StatelessWidget {
                 ],
               ),
             ),
+          if (group.rows.any((r) => r.tied))
+            const Padding(
+              padding: EdgeInsets.only(top: 6, bottom: 4),
+              child: Text('Equipas com o mesmo lugar: o gestor ainda vai desempatar.',
+                  style: TextStyle(color: Colors.white60, fontSize: 12)),
+            ),
+          if (group.rows.any((r) => r.decided))
+            const Padding(
+              padding: EdgeInsets.only(top: 6, bottom: 4),
+              child: Text('Desempatado pelo gestor.', style: TextStyle(color: Colors.white60, fontSize: 12)),
+            ),
         ],
       ),
     );

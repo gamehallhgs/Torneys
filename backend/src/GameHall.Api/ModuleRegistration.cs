@@ -4,6 +4,8 @@ using Microsoft.Extensions.Options;
 using GameHall.Api.Infrastructure.Email;
 using GameHall.Api.Infrastructure.Push;
 using GameHall.Api.Infrastructure.Security;
+using GameHall.Api.Modules.Images;
+using GameHall.Api.Modules.Payments;
 using GameHall.Api.Modules.Auth;
 using GameHall.Api.Modules.Games;
 using GameHall.Api.Modules.Geo;
@@ -51,6 +53,8 @@ public static class ModuleRegistration
         s.AddScoped<IWebAuthn, Fido2WebAuthn>(); // IFido2 é scoped: quem o consome não pode ser singleton
         s.AddSingleton<StaffMfaStore>();
         s.AddScoped<StaffPasskeyService>();
+        s.AddOptions<StorageOptions>().BindConfiguration("Storage");
+        s.AddSingleton<IImageStorage, LocalImageStorage>();
         s.AddSingleton<StaffAudit>();
         s.AddSingleton<StaffMfaService>();
         s.AddSingleton<StaffSettingsProvider>();
@@ -65,6 +69,12 @@ public static class ModuleRegistration
         s.AddSingleton<IStaffRequestAction, TournamentSuspendAction>();
         s.AddSingleton<IStaffRequestAction, TournamentResumeAction>();
         s.AddSingleton<IStaffRequestAction, TournamentCancelAction>();
+        s.AddSingleton<IStaffRequestAction, SettingsChangeAction>();
+        s.AddSingleton<IStaffRequestAction, VenueRestoreAction>();
+        s.AddSingleton<IStaffRequestAction, TournamentPublishAction>();
+        s.AddSingleton<IStaffRequestAction, TournamentSuspendRequestAction>();
+        s.AddSingleton<IStaffRequestAction, TournamentCancelRequestAction>();
+        s.AddSingleton<IStaffRequestAction, TournamentDatesChangeAction>();
         s.AddSingleton<StaffInvitationMailer>();
         s.AddScoped<StaffRequestService>();
         s.AddScoped<ClubAdminService>();
@@ -95,10 +105,14 @@ public static class ModuleRegistration
     public static IServiceCollection AddTeamsModule(this IServiceCollection s)
     {
         s.AddSingleton<TeamStore>();
+        s.AddSingleton<IPaymentProvider, FakePaymentProvider>();
         s.AddScoped<TeamService>();
         s.AddSingleton<ReservationService>();
         s.AddHostedService<ReservationWorker>();
         s.AddHostedService<RegistrationLifecycleService>();
+        s.AddSingleton<DateConfirmationService>();
+        s.AddSingleton<TournamentDecisionService>();
+        s.AddHostedService(sp => sp.GetRequiredService<TournamentDecisionService>());
         return s;
     }
 
@@ -131,6 +145,7 @@ public static class ModuleRegistration
         app.MapVotingEndpoints();
         app.MapGeoEndpoints();
         app.MapTeamEndpoints();
+        app.MapDateConfirmationEndpoints();
         app.MapNotificationEndpoints();
         return app;
     }

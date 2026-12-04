@@ -111,6 +111,14 @@ public sealed class NotificationStore(NpgsqlDataSource db)
             : (await conn.QueryAsync<Guid>(new CommandDefinition(
                 "SELECT id FROM teams WHERE id = ANY(@Ids)", new { Ids = eventTeamIds }, cancellationToken: ct))).ToHashSet();
 
+        var confirmationIds = rows.Where(r => r.Type == NotificationTypes.DatesConfirmation)
+            .Select(r => Info(r)?.ConfirmationId).OfType<Guid>().Distinct().ToArray();
+        var confirmations = confirmationIds.Length == 0
+            ? new Dictionary<Guid, (string Status, DateTime Deadline)>()
+            : (await conn.QueryAsync<(Guid Id, string Status, DateTime Deadline)>(new CommandDefinition(
+                "SELECT id, status, deadline_at FROM tournament_date_confirmations WHERE id = ANY(@Ids)",
+                new { Ids = confirmationIds }, cancellationToken: ct))).ToDictionary(c => c.Id, c => (c.Status, c.Deadline));
+
         var infoTournamentIds = rows.Where(r => NotificationTypes.InfoTypes.Contains(r.Type))
             .Select(r => Info(r)?.TournamentId).OfType<Guid>().Distinct().ToArray();
         var existingTournaments = infoTournamentIds.Length == 0
@@ -146,7 +154,10 @@ public sealed class NotificationStore(NpgsqlDataSource db)
                             r.Id, r.Type, r.CreatedAt, r.IsRead, null, null, null,
                             new InfoEventDto(
                                 n.TournamentId, n.TournamentName, n.GameId, n.Title, n.Message,
-                                existingTournaments.Contains(n.TournamentId))));
+                                existingTournaments.Contains(n.TournamentId),
+                                n.ConfirmationId,
+                                n.ConfirmationId is { } cid && confirmations.TryGetValue(cid, out var cf) ? cf.Status : null,
+                                n.ConfirmationId is { } cid2 && confirmations.TryGetValue(cid2, out var cf2) ? cf2.Deadline : null)));
                     }
                     else if (NotificationTypes.EventTypes.Contains(r.Type) && Event(r) is { } e)
                     {

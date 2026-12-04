@@ -43,7 +43,7 @@ class BracketTab extends StatelessWidget {
             const SizedBox(height: 8),
             const Text('3.º e 4.º lugar', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             const SizedBox(height: 8),
-            for (final g in bracket.thirdPlace) _BracketGame(game: g),
+            for (final g in bracket.thirdPlace) _BracketTieBox(tie: BracketTie([g])),
           ],
           const SizedBox(height: 12),
           const Text('Desliza para os lados para ver todas as rondas.',
@@ -69,19 +69,19 @@ class _RoundColumn extends StatelessWidget {
         children: [
           Text(round.label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
-          for (final g in round.games) _BracketGame(game: g),
+          for (final t in round.ties) _BracketTieBox(tie: t),
         ],
       ),
     );
   }
 }
 
-class _BracketGame extends StatelessWidget {
-  const _BracketGame({required this.game});
+class _BracketTieBox extends StatelessWidget {
+  const _BracketTieBox({required this.tie});
 
-  final Game game;
+  final BracketTie tie;
 
-  Widget _line(GameTeam team, int? goals, bool won) => Row(
+  Widget _line(GameTeam team, String? goalsText, bool won) => Row(
         children: [
           TeamDot(team.color, size: 12),
           const SizedBox(width: 8),
@@ -97,15 +97,54 @@ class _BracketGame extends StatelessWidget {
               ),
             ),
           ),
-          if (goals != null)
-            Text('$goals', style: TextStyle(fontWeight: won ? FontWeight.w900 : FontWeight.w600)),
+          if (goalsText != null)
+            Text(goalsText, style: TextStyle(fontWeight: won ? FontWeight.w900 : FontWeight.w600)),
         ],
       );
 
+  void _open(BuildContext context) {
+    if (!tie.isTwoLegs) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => GameDetailScreen(gameId: tie.first.id)),
+      );
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final g in tie.games)
+              ListTile(
+                title: Text('${g.legLabel}: ${g.home.label} ${g.scoreText} ${g.away.label}'),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => GameDetailScreen(gameId: g.id)),
+                  );
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final g = game;
-    final w = g.winner;
+    final g = tie.first;
+    final String? homeGoals;
+    final String? awayGoals;
+    if (tie.isTwoLegs) {
+      String? join(List<int?> l) => l.every((x) => x == null) ? null : l.map((x) => x?.toString() ?? '–').join(' · ');
+      homeGoals = join(tie.goalsOf(home: true));
+      awayGoals = join(tie.goalsOf(home: false));
+    } else {
+      homeGoals = g.hasScore ? '${g.homeGoals}' : null;
+      awayGoals = g.hasScore ? '${g.awayGoals}' : null;
+    }
+    final w = tie.isTwoLegs ? null : g.winner;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
@@ -113,9 +152,7 @@ class _BracketGame extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => GameDetailScreen(gameId: g.id)),
-          ),
+          onTap: () => _open(context),
           child: Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
@@ -125,17 +162,19 @@ class _BracketGame extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _line(g.home, g.hasScore ? g.homeGoals : null, w != null && w == g.home),
+                _line(g.home, homeGoals, w != null && w == g.home),
                 const SizedBox(height: 4),
-                _line(g.away, g.hasScore ? g.awayGoals : null, w != null && w == g.away),
+                _line(g.away, awayGoals, w != null && w == g.away),
                 const SizedBox(height: 6),
                 Row(
                   children: [
-                    GameStatusChip(status: g.status),
-                    if (g.penaltiesText != null) ...[
+                    if (tie.isTwoLegs)
+                      const Text('Ida e volta', style: TextStyle(color: Colors.white70, fontSize: 11))
+                    else
+                      GameStatusChip(status: g.status),
+                    if (!tie.isTwoLegs && g.penaltiesText != null) ...[
                       const SizedBox(width: 6),
-                      Text(g.penaltiesText!,
-                          style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                      Text(g.penaltiesText!, style: const TextStyle(color: Colors.white60, fontSize: 11)),
                     ],
                   ],
                 ),

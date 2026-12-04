@@ -14,9 +14,11 @@ public sealed class GameStore(NpgsqlDataSource db)
                g.home_team_id, h.name AS home_name, h.color_hex AS home_color,
                g.away_team_id, a.name AS away_name, a.color_hex AS away_color,
                g.home_goals, g.away_goals, g.home_penalties, g.away_penalties,
+               g.home_source, g.away_source, g.leg::int AS leg, g.tie_number,
                (SELECT count(*)::int FROM game_highlights x WHERE x.game_id = g.id) AS highlights_count
         FROM games g
         JOIN tournaments t ON t.id = g.tournament_id AND t.status <> 'draft'
+               AND (NOT g.generated OR t.games_published_at IS NOT NULL)
         LEFT JOIN teams h ON h.id = g.home_team_id
         LEFT JOIN teams a ON a.id = g.away_team_id
         """;
@@ -106,14 +108,34 @@ public sealed class GameStore(NpgsqlDataSource db)
             new { Id = gameId }, cancellationToken: ct))).ToList();
     }
 
+    private sealed class TieDecisionDb
+    {
+        public Guid Id { get; set; }
+        public string Scope { get; set; } = "";
+        public Guid[] TeamIds { get; set; } = [];
+        public string Reason { get; set; } = "";
+        public DateTime DecidedAt { get; set; }
+    }
+
+    /// <summary>Decisões do gestor sobre empates totais (14i-3). Só têm efeito enquanto o empate for exatamente entre essas equipas.</summary>
+    public async Task<IReadOnlyList<TieDecisionRow>> TieDecisionsAsync(Guid tournamentId, CancellationToken ct)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<TieDecisionDb>(new CommandDefinition(
+            "SELECT id, scope, team_ids, reason, decided_at FROM tie_decisions WHERE tournament_id = @T ORDER BY decided_at",
+            new { T = tournamentId }, cancellationToken: ct));
+        return rows.Select(r => new TieDecisionRow(r.Id, r.Scope, r.TeamIds, r.Reason, r.DecidedAt)).ToList();
+    }
+
     /// <summary>Dados para a classificação: equipas, jogos de grupo/liga e cartões desses jogos.</summary>
     public async Task<(IReadOnlyList<StandingTeam> Teams, IReadOnlyList<StandingsGameRow> Games,
-        IReadOnlyDictionary<Guid, (int Yellow, int Red)> Cards)> StandingsDataAsync(Guid tournamentId, CancellationToken ct)
+        IReadOnlyDictionary<Guid, (int Yellow, int Red)> Cards)> StandingsDataAsync(
+        Guid tournamentId, CancellationToken ct, bool includeUnpublished = false)
     {
         await using var conn = await db.OpenConnectionAsync(ct);
 
         var teams = (await conn.QueryAsync<TeamRow>(new CommandDefinition(
-            "SELECT id, name, color_hex FROM teams WHERE tournament_id = @T",
+            "SELECT id, name, color_hex FROM teams WHERE tournament_id = @T AND withdrawn_at IS NULL",
             new { T = tournamentId }, cancellationToken: ct)))
             .Select(t => new StandingTeam(t.Id, t.Name, t.ColorHex)).ToList();
 
@@ -121,8 +143,9 @@ public sealed class GameStore(NpgsqlDataSource db)
             """
             SELECT home_team_id, away_team_id, home_goals, away_goals, status, group_name
             FROM games WHERE tournament_id = @T AND stage IN ('group', 'league')
+              AND (@All OR NOT generated OR EXISTS (SELECT 1 FROM tournaments x WHERE x.id = @T AND x.games_published_at IS NOT NULL))
             """,
-            new { T = tournamentId }, cancellationToken: ct))).ToList();
+            new { T = tournamentId, All = includeUnpublished }, cancellationToken: ct))).ToList();
 
         var counts = await conn.QueryAsync<CardCountRow>(new CommandDefinition(
             """

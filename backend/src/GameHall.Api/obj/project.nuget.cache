@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "dgSpecHash": "rpGXxbEHvDc=",
+  "dgSpecHash": "TyKhinhgR+Q=",
   "success": true,
   "projectFilePath": "/src/src/GameHall.Api/GameHall.Api.csproj",
   "expectedPackageFiles": [
@@ -27,8 +27,82 @@
     "/root/.nuget/packages/mimekit/4.18.2/mimekit.4.18.2.nupkg.sha512",
     "/root/.nuget/packages/npgsql/9.0.5/npgsql.9.0.5.nupkg.sha512",
     "/root/.nuget/packages/nsec.cryptography/25.4.0/nsec.cryptography.25.4.0.nupkg.sha512",
+    "/root/.nuget/packages/sixlabors.imagesharp/3.1.12/sixlabors.imagesharp.3.1.12.nupkg.sha512",
     "/root/.nuget/packages/system.identitymodel.tokens.jwt/8.19.2/system.identitymodel.tokens.jwt.8.19.2.nupkg.sha512",
     "/root/.nuget/packages/system.security.cryptography.pkcs/10.0.15/system.security.cryptography.pkcs.10.0.15.nupkg.sha512"
   ],
-  "logs": []
+  "logs": [
+    {
+      "code": "NU1902",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known moderate severity vulnerability, https://github.com/advisories/GHSA-gwg2-r3hj-4w44",
+      "projectPath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    },
+    {
+      "code": "NU1903",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known high severity vulnerability, https://github.com/advisories/GHSA-j3p4-wp97-rph4",
+      "projectPath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    },
+    {
+      "code": "NU1903",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known high severity vulnerability, https://github.com/advisories/GHSA-j9gm-c75j-xc9q",
+      "projectPath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    },
+    {
+      "code": "NU1903",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known high severity vulnerability, https://github.com/advisories/GHSA-jjfr-hcj7-qf5w",
+      "projectPath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    },
+    {
+      "code": "NU1903",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known high severity vulnerability, https://github.com/advisories/GHSA-v76p-62qx-wwq2",
+      "projectPath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    },
+    {
+      "code": "NU1902",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known moderate severity vulnerability, https://github.com/advisories/GHSA-wmxv-xphr-5c9g",
+      "projectPath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/src/GameHall.Api/GameHall.Api.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    }
+  ]
 }

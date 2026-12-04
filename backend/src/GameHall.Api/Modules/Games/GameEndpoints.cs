@@ -94,7 +94,8 @@ public static class GameEndpoints
             }
 
             var (teams, rows, cards) = await games.StandingsDataAsync(tournamentId, ct);
-            var groups = StandingsCalculator.BuildGroups(tournament.Format, teams, rows, cards, tournament.Tiebreakers);
+            var decisions = await games.TieDecisionsAsync(tournamentId, ct);
+            var groups = StandingsCalculator.BuildGroups(tournament.Format, teams, rows, cards, tournament.Tiebreakers, tournament.NeutralField, decisions);
             return Results.Ok(new StandingsDto(tournament.Tiebreakers, groups));
         });
 
@@ -122,5 +123,6 @@ public static class GameEndpoints
         g.Status,
         new GameTeamDto(g.HomeTeamId, g.HomeName, g.HomeColor),
         new GameTeamDto(g.AwayTeamId, g.AwayName, g.AwayColor),
-        g.HomeGoals, g.AwayGoals, g.HomePenalties, g.AwayPenalties, g.HighlightsCount);
+        g.HomeGoals, g.AwayGoals, g.HomePenalties, g.AwayPenalties, g.HighlightsCount,
+        g.HomeSource, g.AwaySource, g.Leg, g.TieNumber);
 }

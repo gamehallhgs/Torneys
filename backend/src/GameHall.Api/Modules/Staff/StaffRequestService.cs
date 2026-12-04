@@ -26,14 +26,15 @@ public sealed class StaffRequestService(
     private const string SelectRow =
         """
         SELECT r.id, r.kind, r.status, r.requested_by, rq.display_name AS requested_by_name, r.target_staff_id,
-               r.target_club_id, r.target_tournament_id,
-               COALESCE(t.display_name, c.name, tn.name) AS target_name, t.email AS target_email, r.reason, r.payload::text AS payload, r.created_at, r.expires_at,
+               r.target_club_id, r.target_tournament_id, r.target_venue_id,
+               COALESCE(t.display_name, c.name, tn.name, v.name) AS target_name, t.email AS target_email, r.reason, r.payload::text AS payload, r.created_at, r.expires_at,
                r.decided_by, r.decision_note, r.executed_at, r.closed_at, r.failure_code
         FROM staff_requests r
         JOIN staff_users rq ON rq.id = r.requested_by
         LEFT JOIN staff_users t ON t.id = r.target_staff_id
         LEFT JOIN clubs c ON c.id = r.target_club_id
         LEFT JOIN tournaments tn ON tn.id = r.target_tournament_id
+        LEFT JOIN venues v ON v.id = r.target_venue_id
         """;
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
@@ -67,7 +68,7 @@ public sealed class StaffRequestService(
             fields["targetEmail"] = ["Indica o email da conta."];
         }
 
-        if (action is { TargetType: not TargetTypes.Staff } && req.TargetId is null)
+        if (action is { TargetType: not TargetTypes.Staff and not TargetTypes.Platform } && req.TargetId is null)
         {
             fields["targetId"] = ["Indica o clube ou o torneio."];
         }
@@ -76,6 +77,11 @@ public sealed class StaffRequestService(
         if (fields.Count > 0 || action is null)
         {
             return Fail(ApiError.Validation(fields));
+        }
+
+        if ((s.Role != "admin" && s.Role != "manager") || action.ManagerRequest != (s.Role == "manager"))
+        {
+            return Fail(RequestErrors.WrongRole);
         }
 
         await ExpireDueAsync(ct);
@@ -87,7 +93,9 @@ public sealed class StaffRequestService(
         await using (var conn = await db.OpenConnectionAsync(ct))
         await using (var tx = await conn.BeginTransactionAsync(ct))
         {
-            var target = action.TargetType == TargetTypes.Staff
+            var target = action.TargetType == TargetTypes.Platform
+                ? StaffTarget.PlatformTarget
+                : action.TargetType == TargetTypes.Staff
                 ? await conn.QuerySingleOrDefaultAsync<StaffTarget>(new CommandDefinition(
                     "SELECT id, role, status, club_id, display_name, email FROM staff_users WHERE email = @Email",
                     new { Email = targetEmail }, transaction: tx, cancellationToken: ct))
@@ -97,10 +105,15 @@ public sealed class StaffRequestService(
                 return Fail(RequestErrors.TargetNotFound);
             }
 
+            if (action.ManagerRequest && (actor.ClubId is null || target.ClubId != actor.ClubId))
+            {
+                return Fail(RequestErrors.TargetNotFound); // um gestor só pede sobre o seu clube
+            }
+
             var activeAdmins = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
                 "SELECT count(*) FROM staff_users WHERE role = 'admin' AND status = 'active'",
                 transaction: tx, cancellationToken: ct));
-            if (activeAdmins < 2)
+            if (activeAdmins < (action.ManagerRequest ? 1 : 2))
             {
                 return Fail(RequestErrors.NotEnoughAdmins);
             }
@@ -121,8 +134,8 @@ public sealed class StaffRequestService(
             {
                 await conn.ExecuteAsync(new CommandDefinition(
                     """
-                    INSERT INTO staff_requests (id, kind, requested_by, target_staff_id, target_club_id, target_tournament_id, reason, payload, created_at, expires_at)
-                    VALUES (@Id, @Kind, @RequestedBy, @StaffTarget, @ClubTarget, @TournamentTarget, @Reason, @Payload::jsonb, @Now, @ExpiresAt)
+                    INSERT INTO staff_requests (id, kind, requested_by, target_staff_id, target_club_id, target_tournament_id, target_venue_id, reason, payload, created_at, expires_at)
+                    VALUES (@Id, @Kind, @RequestedBy, @StaffTarget, @ClubTarget, @TournamentTarget, @VenueTarget, @Reason, @Payload::jsonb, @Now, @ExpiresAt)
                     """,
                     new
                     {
@@ -130,6 +143,7 @@ public sealed class StaffRequestService(
                         StaffTarget = action.TargetType == TargetTypes.Staff ? target.Id : (Guid?)null,
                         ClubTarget = action.TargetType == TargetTypes.Club ? target.Id : (Guid?)null,
                         TournamentTarget = action.TargetType == TargetTypes.Tournament ? target.Id : (Guid?)null,
+                        VenueTarget = action.TargetType == TargetTypes.Venue ? target.Id : (Guid?)null,
                         Reason = reason, Payload = payload ?? "{}", Now = now, ExpiresAt = expiresAt
                     },
                     transaction: tx, cancellationToken: ct));
@@ -174,7 +188,8 @@ public sealed class StaffRequestService(
     public async Task<Outcome<StaffRequestDto>> ApproveAsync(StaffSessionContext s, StaffActor actor, Guid id, CancellationToken ct)
     {
         var cfg = await settings.GetAsync(ct);
-        if (s.ReauthAt is not { } reauth || Now - reauth > TimeSpan.FromMinutes(cfg.ReauthMinutes))
+        var managerKind = await IsManagerRequestAsync(id, ct); // um admin chega e não pede reautenticação (salvo ManagerNeedsReauth)
+        if (!managerKind && (s.ReauthAt is not { } reauth || Now - reauth > TimeSpan.FromMinutes(cfg.ReauthMinutes)))
         {
             return Fail(MfaErrors.ReauthRequired);
         }
@@ -210,9 +225,11 @@ public sealed class StaffRequestService(
         var target = row.TargetStaffId is { } staffId ? await LoadTargetAsync(conn, tx, TargetTypes.Staff, staffId, ct)
             : row.TargetClubId is { } clubId ? await LoadTargetAsync(conn, tx, TargetTypes.Club, clubId, ct)
             : row.TargetTournamentId is { } tournamentId ? await LoadTargetAsync(conn, tx, TargetTypes.Tournament, tournamentId, ct)
+            : row.TargetVenueId is { } venueId ? await LoadTargetAsync(conn, tx, TargetTypes.Venue, venueId, ct)
+            : action?.TargetType == TargetTypes.Platform ? StaffTarget.PlatformTarget
             : null;
         var requesterActive = await conn.ExecuteScalarAsync<bool>(new CommandDefinition(
-            "SELECT EXISTS (SELECT 1 FROM staff_users WHERE id = @Id AND role = 'admin' AND status = 'active')",
+            $"SELECT EXISTS (SELECT 1 FROM staff_users WHERE id = @Id AND role = '{(action?.ManagerRequest == true ? "manager" : "admin")}' AND status = 'active')",
             new { Id = row.RequestedBy }, transaction: tx, cancellationToken: ct));
 
         string? failure = null;
@@ -264,7 +281,13 @@ public sealed class StaffRequestService(
             }
         }
 
-        return Outcome<StaffRequestDto>.Ok(StaffRequestDto.From((await FindAsync(id, ct))!));
+        var approved = (await FindAsync(id, ct))!;
+        if (action!.ManagerRequest)
+        {
+            await NotifyRequesterAsync(action, approved, approved: true, ct);
+        }
+
+        return Outcome<StaffRequestDto>.Ok(StaffRequestDto.From(approved));
     }
 
     public async Task<Outcome<StaffRequestDto>> RejectAsync(
@@ -308,10 +331,16 @@ public sealed class StaffRequestService(
             new { By = s.StaffId, Note = note, Now = now, Id = row.Id }, transaction: tx, cancellationToken: ct));
         await audit.AppendAsync(conn, tx, actor,
             new AuditEntry("staff.request_rejected", "staff_request", row.Id.ToString(),
-                After: new { kind = row.Kind, targetId = row.TargetStaffId ?? row.TargetClubId ?? row.TargetTournamentId }, Reason: note), ct);
+                After: new { kind = row.Kind, targetId = row.TargetStaffId ?? row.TargetClubId ?? row.TargetTournamentId ?? row.TargetVenueId }, Reason: note), ct);
         await tx.CommitAsync(ct);
 
-        return Outcome<StaffRequestDto>.Ok(StaffRequestDto.From((await FindAsync(id, ct))!));
+        var rejected = (await FindAsync(id, ct))!;
+        if (ActionFor(row.Kind) is { ManagerRequest: true } managerAction)
+        {
+            await NotifyRequesterAsync(managerAction, rejected, approved: false, ct);
+        }
+
+        return Outcome<StaffRequestDto>.Ok(StaffRequestDto.From(rejected));
     }
 
     public async Task<Outcome<StaffRequestDto>> CancelAsync(StaffSessionContext s, StaffActor actor, Guid id, CancellationToken ct)
@@ -374,7 +403,7 @@ public sealed class StaffRequestService(
     private static async Task<StaffRequestRow?> LockAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid id, CancellationToken ct) =>
         await conn.QuerySingleOrDefaultAsync<StaffRequestRow>(new CommandDefinition(
             """
-            SELECT id, kind, status, requested_by, target_staff_id, target_club_id, target_tournament_id, reason,
+            SELECT id, kind, status, requested_by, target_staff_id, target_club_id, target_tournament_id, target_venue_id, reason,
                    payload::text AS payload, created_at, expires_at,
                    decided_by, decision_note, executed_at, closed_at, failure_code
             FROM staff_requests WHERE id = @Id FOR UPDATE
@@ -396,8 +425,17 @@ public sealed class StaffRequestService(
             TargetTypes.Tournament =>
                 """
                 SELECT id, 'tournament' AS role, CASE WHEN suspended_at IS NOT NULL THEN 'suspended' ELSE status END AS status,
-                       NULL::uuid AS club_id, name AS display_name, '' AS email
+                       club_id, name AS display_name, '' AS email, (first_payment_at IS NOT NULL) AS has_payments,
+                       EXISTS (SELECT 1 FROM clubs c WHERE c.id = tournaments.club_id AND c.status = 'suspended') AS club_suspended,
+                       (awaiting_decision_at IS NOT NULL) AS awaiting_decision
                 FROM tournaments WHERE id = @Id
+                """,
+            TargetTypes.Venue =>
+                """
+                SELECT id, 'venue' AS role,
+                       CASE WHEN archived_at IS NULL THEN 'active' WHEN archived_by_role = 'admin' THEN 'archived_by_admin' ELSE 'archived' END AS status,
+                       club_id, name AS display_name, '' AS email
+                FROM venues WHERE id = @Id FOR UPDATE
                 """,
             _ => "SELECT id, role, status, club_id, display_name, email FROM staff_users WHERE id = @Id"
         };
@@ -409,6 +447,37 @@ public sealed class StaffRequestService(
         await using var conn = await db.OpenConnectionAsync(ct);
         return await conn.QuerySingleOrDefaultAsync<StaffRequestRow>(new CommandDefinition(
             SelectRow + "\nWHERE r.id = @Id", new { Id = id }, cancellationToken: ct));
+    }
+
+    private async Task<bool> IsManagerRequestAsync(Guid id, CancellationToken ct)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        var kind = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
+            "SELECT kind FROM staff_requests WHERE id = @Id", new { Id = id }, cancellationToken: ct));
+        return kind is not null && ActionFor(kind) is { ManagerRequest: true, ManagerNeedsReauth: false };
+    }
+
+    /// <summary>Avisa por email quem abriu o pedido (o gestor) de que foi aceite ou rejeitado. Se falhar, fica no log.</summary>
+    private async Task NotifyRequesterAsync(IStaffRequestAction action, StaffRequestRow row, bool approved, CancellationToken ct)
+    {
+        try
+        {
+            await using var conn = await db.OpenConnectionAsync(ct);
+            var to = await conn.QuerySingleOrDefaultAsync<AdminContact>(new CommandDefinition(
+                "SELECT email, display_name FROM staff_users WHERE id = @Id", new { Id = row.RequestedBy }, cancellationToken: ct));
+            if (to is null)
+            {
+                return;
+            }
+
+            var (subject, body) = EmailTemplates.StaffRequestDecided(
+                to.DisplayName, action.DescribeForRequester(row.TargetName ?? "o local"), approved, row.DecisionNote);
+            await email.SendAsync(to.Email, subject, body, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "Não foi possível avisar o gestor da decisão do pedido {RequestId}.", row.Id);
+        }
     }
 
     private sealed class AdminContact

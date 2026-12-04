@@ -9,14 +9,22 @@ public sealed class TournamentStore(NpgsqlDataSource db)
     // Colunas comuns + nº de equipas. Os nomes batem com TournamentRow (snake_case -> PascalCase).
     private const string SelectColumns =
         """
-        t.id, t.name, t.description, t.organizer_name, t.sport, t.format, t.has_third_place, t.tiebreakers,
+        t.id, t.name, t.description, (SELECT c.name FROM clubs c WHERE c.id = t.club_id) AS organizer_name, t.sport, t.format, t.neutral_field, t.has_third_place, t.tiebreakers,
         t.status, (t.suspended_at IS NOT NULL) AS suspended, t.suspension_reason, t.registration_opens_at, t.registration_closes_at, t.starts_on, t.ends_on,
-        t.location_name, t.district, t.municipality, t.location_address, t.entry_fee_cents, t.min_age, t.max_age, t.gender, t.max_teams,
-        t.min_players_per_team, t.max_players_per_team, t.rules_text, t.finished_at, t.voting_window_hours,
+        t.location_name, t.district, t.municipality, t.location_address, t.entry_fee_cents, t.min_age, t.max_age, t.gender, COALESCE(t.max_teams, 2147483647) AS max_teams, t.min_teams,
+        t.min_players_per_team, t.max_players_per_team, t.rules_text, t.finished_at, t.voting_window_hours, (t.cover_key IS NOT NULL) AS has_cover,
         (SELECT count(*)::int FROM teams x WHERE x.tournament_id = t.id) AS teams_registered,
         (SELECT count(*)::int FROM teams x WHERE x.tournament_id = t.id AND x.confirmed_at IS NOT NULL) AS teams_confirmed,
         (SELECT count(*)::int FROM teams x WHERE x.tournament_id = t.id AND x.reserved_at IS NOT NULL) AS teams_reserved
         """;
+
+    /// <summary>Chave da capa de um torneio já publicado (null se não houver ou se ainda for rascunho).</summary>
+    public async Task<Guid?> CoverKeyAsync(Guid id, CancellationToken ct)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        return await conn.ExecuteScalarAsync<Guid?>(new CommandDefinition(
+            "SELECT cover_key FROM tournaments WHERE id = @Id AND status <> 'draft'", new { Id = id }, cancellationToken: ct));
+    }
 
     // Filtros da lista. Os "::tipo" evitam erros do Npgsql quando o valor é NULL.
     private const string WhereClause =
@@ -95,6 +103,19 @@ public sealed class TournamentStore(NpgsqlDataSource db)
         return await conn.QuerySingleOrDefaultAsync<TournamentRow>(new CommandDefinition(
             $"SELECT {SelectColumns} FROM tournaments t WHERE t.id = @Id AND t.status <> 'draft'",
             new { Id = id }, cancellationToken: ct));
+    }
+
+    /// <summary>Os outros locais do torneio (além do principal), pela ordem escolhida.</summary>
+    public async Task<IReadOnlyList<OtherVenueDto>> ExtraVenuesAsync(Guid tournamentId, CancellationToken ct)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<OtherVenueDto>(new CommandDefinition(
+            """
+            SELECT v.name AS Name, v.address AS Address
+            FROM tournament_extra_venues e JOIN venues v ON v.id = e.venue_id
+            WHERE e.tournament_id = @Id ORDER BY e.position, v.name
+            """,
+            new { Id = tournamentId }, cancellationToken: ct))).ToList();
     }
 
     public async Task<IReadOnlyList<TeamRow>> ListTeamsAsync(Guid tournamentId, CancellationToken ct)

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "dgSpecHash": "ycTNJtXIIJs=",
+  "dgSpecHash": "7C157YCrXto=",
   "success": true,
   "projectFilePath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
   "expectedPackageFiles": [
@@ -63,6 +63,7 @@
     "/root/.nuget/packages/newtonsoft.json/13.0.3/newtonsoft.json.13.0.3.nupkg.sha512",
     "/root/.nuget/packages/npgsql/9.0.5/npgsql.9.0.5.nupkg.sha512",
     "/root/.nuget/packages/nsec.cryptography/25.4.0/nsec.cryptography.25.4.0.nupkg.sha512",
+    "/root/.nuget/packages/sixlabors.imagesharp/3.1.12/sixlabors.imagesharp.3.1.12.nupkg.sha512",
     "/root/.nuget/packages/system.diagnostics.eventlog/10.0.15/system.diagnostics.eventlog.10.0.15.nupkg.sha512",
     "/root/.nuget/packages/system.formats.cbor/9.0.0/system.formats.cbor.9.0.0.nupkg.sha512",
     "/root/.nuget/packages/system.identitymodel.tokens.jwt/8.19.2/system.identitymodel.tokens.jwt.8.19.2.nupkg.sha512",
@@ -77,6 +78,78 @@
     "/root/.nuget/packages/xunit.runner.visualstudio/3.1.5/xunit.runner.visualstudio.3.1.5.nupkg.sha512"
   ],
   "logs": [
+    {
+      "code": "NU1902",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known moderate severity vulnerability, https://github.com/advisories/GHSA-gwg2-r3hj-4w44",
+      "projectPath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    },
+    {
+      "code": "NU1903",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known high severity vulnerability, https://github.com/advisories/GHSA-j3p4-wp97-rph4",
+      "projectPath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    },
+    {
+      "code": "NU1903",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known high severity vulnerability, https://github.com/advisories/GHSA-j9gm-c75j-xc9q",
+      "projectPath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    },
+    {
+      "code": "NU1903",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known high severity vulnerability, https://github.com/advisories/GHSA-jjfr-hcj7-qf5w",
+      "projectPath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    },
+    {
+      "code": "NU1903",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known high severity vulnerability, https://github.com/advisories/GHSA-v76p-62qx-wwq2",
+      "projectPath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    },
+    {
+      "code": "NU1902",
+      "level": "Warning",
+      "message": "Package 'SixLabors.ImageSharp' 3.1.12 has a known moderate severity vulnerability, https://github.com/advisories/GHSA-wmxv-xphr-5c9g",
+      "projectPath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "warningLevel": 1,
+      "filePath": "/src/tests/GameHall.Api.IntegrationTests/GameHall.Api.IntegrationTests.csproj",
+      "libraryId": "SixLabors.ImageSharp",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    },
     {
       "code": "NU1902",
       "level": "Warning",

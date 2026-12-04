@@ -5,6 +5,1133 @@ Legenda: ✅ verificado a sério · ⚠️ escrito mas **não compilado nem exec
 
 ---
 
+## 2026-12-04 — Passo 14i-3: o gestor decide os empates totais e os melhores N-ésimos entre grupos
+
+Estado: ⚠️ **escrito, a validar pelo Hugo.** Backend **não compilado nem executado por mim** (sem dotnet): contam `make test` e `make test-integration`. Web (133 testes, tsc e eslint limpos) verificado por mim; Flutter não corrido por mim.
+14i-2 validada em 2026-12-04 (396/396 integração).
+
+### Decisões do Hugo (2026-12-04)
+Decide no cartão «Classificação» do ecrã «Jogos», com motivo obrigatório e auditoria. A decisão só vale enquanto **as mesmas equipas** continuarem empatadas; se um resultado corrigido mudar o empate, a decisão cai. Só se decide **depois de todos os jogos terminarem**. A decisão altera só a ordem da tabela (painel e app, que passa a dizer «Desempatado pelo gestor»); os lugares da eliminatória («1.º Grupo A») continuam a ser preenchidos à mão com «Pôr equipa num lugar». Tabela extra dos melhores N-ésimos (grupos + eliminatória com vagas extra), com as regras da 14c e a mesma decisão manual. O admin só vê.
+
+### O que mudou
+- **Migração 047**: tabela `tie_decisions` (torneio, âmbito `table:<grupo>` ou `best`, conjunto de equipas, ordem decidida, motivo, quem, quando; única por torneio + âmbito + conjunto).
+- `StandingsCalculator`: `Compute` e `BuildGroups` aceitam as decisões; equipas com o mesmo lugar formam um conjunto (`TieGroup`), que só é desempatado se houver uma decisão para **exatamente** esse conjunto (`Decided = true`, `Tied = false`). `StandingsGroupDto.Complete` = todos os jogos do grupo terminados ou anulados e pelo menos um jogado. Novo `BuildBest` (tabela dos melhores N-ésimos: nos grupos maiores não contam os jogos contra a última do grupo; o N é «apuradas por grupo + 1» e as vagas vêm da configuração do formato). `TieDecisions` (chaves dos conjuntos).
+- `GameStore.TieDecisionsAsync`; a classificação **pública** e a do pódio usam as decisões.
+- `GET /api/v1/staff/club-tournaments/{id}/standings` devolve também `canEdit`, `best`, `decisions` (cada uma com `active`: só tem efeito se as mesmas equipas continuarem empatadas).
+- `POST …/standings/decisions` (`scope` `table`|`best`, `group`, `teamIds` pela ordem final, `reason`) e `DELETE …/standings/decisions/{id}`: só o gestor do clube, torneio com inscrições fechadas ou a decorrer e não suspenso; erros `tie_not_open` (409), `tie_not_complete` (409), validação 400; tudo auditado (`standings.tie_decided`, `standings.tie_cleared`).
+- Painel: no cartão «Classificação», botão «Decidir empate: …» por conjunto empatado (só o gestor e só com o grupo completo), escolher a ordem (Subir/Descer), motivo e «Guardar decisão»; tabela «Melhores N.os classificados» com «Apurado»; lista «Decisões de desempate» com «Desfazer decisão» e «Sem efeito (os resultados mudaram)».
+- App: lê `tied`/`decided` e mostra «Equipas com o mesmo lugar: o gestor ainda vai desempatar.» / «Desempatado pelo gestor.».
+- Testes: +7 unitários (**503**), +3 integração (**399**), +3 web (**133**), Flutter 175 (asserções novas num teste existente).
+
+### Como testar à mão
+1. `make up`. Liga de 3 equipas (`make team-sim ACTION=fill-all TORNEIO="…"`), fechar inscrições (`docker compose exec -T postgres psql -U gamehall -d gamehall -c "UPDATE tournaments SET registration_closes_at = now() - interval '1 minute' WHERE name ILIKE '%NOME%' AND status='registration_open'"`), esperar ~15 s e gerar os jogos no painel («Jogos»).
+2. Ver os jogos: `docker compose exec -T postgres psql -U gamehall -d gamehall -c "SELECT g.match_number, h.name AS casa, a.name AS fora FROM games g JOIN teams h ON h.id=g.home_team_id JOIN teams a ON a.id=g.away_team_id WHERE g.tournament_id=(SELECT id FROM tournaments WHERE name ILIKE '%NOME%' LIMIT 1) ORDER BY 1"`.
+3. Marcar **só 2 dos 3 jogos** (1–0 para a casa no jogo 1, 1–0 para a visitante no jogo 2): `docker compose exec -T postgres psql -U gamehall -d gamehall -c "UPDATE games SET status='finished', home_goals=1, away_goals=0 WHERE match_number=1 AND tournament_id=(SELECT id FROM tournaments WHERE name ILIKE '%NOME%' LIMIT 1)"` (e `home_goals=0, away_goals=1` no jogo 2).
+4. Abrir «Ver classificação»: ainda não deve haver botão de decidir; se houver empate, aparece a nota «só se pode decidir depois de todos os jogos terminarem».
+5. Marcar o 3.º jogo de modo a fechar um **ciclo** (A vence B, B vence C, C vence A, todos 1–0, escolhendo quem ganha com o comando do passo 3). Recarregar: as 3 equipas com «Empate por decidir» e o botão «Decidir empate: …».
+6. Decidir: pôr a ordem com Subir/Descer, escrever o motivo, «Guardar decisão». A tabela passa à ordem escolhida com «Desempatado pelo gestor» e aparece a lista «Decisões de desempate».
+7. Quebrar o empate: mudar um resultado (`UPDATE games SET home_goals=4, away_goals=0 WHERE match_number=1 …`) e recarregar: a decisão aparece «Sem efeito (os resultados mudaram)» e a tabela volta a seguir os critérios. «Desfazer decisão» remove-a.
+8. Ver a auditoria do clube: `standings.tie_decided` e `standings.tie_cleared`, com o motivo.
+9. Entrar como admin: vê a classificação e as decisões, sem botões.
+10. Melhores N-ésimos: com um torneio de grupos + eliminatória com vagas extra (ex.: 2 grupos, 1 apurado por grupo + 1 melhor 2.º), marcar todos os jogos e abrir «Ver classificação»: aparece «Melhores 2.os classificados (1 vaga)». Dar resultados iguais nos dois grupos para criar empate e decidir como no passo 6.
+11. App: publicar os jogos e abrir a classificação do torneio; com empate aparece a nota; depois de decidido, «Desempatado pelo gestor.»
+
+### O que pode partir
+`StandingRowDto`/`StandingsGroupDto` ganharam campos (o JSON público ganha `tieGroup`, `decided`, `complete`); a classificação do pódio e do voto usa agora as decisões; se o mesmo empate exato voltar a existir depois de ter caído, a decisão antiga volta a valer (fica a «Sem efeito» enquanto não voltar); nos formatos «grupos + eliminatória» o N dos melhores vem da configuração guardada (`perGroup`, `extraBest`).
+
+### Logs a colar
+Saída de `make test`, `make test-integration`, `make web-test` e `flutter test` se algo falhar.
+
+---
+
+## 2026-12-03 — Passo 14i-2: classificação real (motor da 14d) com critérios de desempate configuráveis
+
+Estado: ✅ **validada pelo Hugo em 2026-12-04** (396 integração a passar). Web (130 testes, tsc e eslint limpos).
+
+### Decisões do Hugo
+Ordem por defeito fixa: pontos, diferença de golos, golos marcados, golos fora, vitórias, vitórias fora, adversários, fair play. Inalterável por defeito; o gestor carrega num botão para a poder alterar (ordem e critérios). Todos os torneios existentes passam à ordem fixa nova. Empate total: sinalizado («Empate por decidir») e ordenado por nome; a decisão manual é a 14i-3.
+
+### O que mudou
+- `Formats/Standings.cs`: catálogo `DefaultCriteria`, `NormalizeCriteria`; `Compute(…, criteria, fairPlay)` usa critérios ordenados; empatados partilham `Rank`. Campo neutro ignora critérios «fora».
+- `Games/StandingsCalculator.cs` reescrito sobre o motor; `league`, `league_knockout` (tabela única) e `groups_knockout` (por grupo); só jogos `finished`. DTO ganha `Tied`.
+- `TournamentRow.NeutralField` chega à classificação pública e ao voto.
+- **Migração 046**: todos os torneios ficam com a ordem fixa; novo DEFAULT da coluna. Seeds atualizados. Chaves antigas (`head_to_head`, `goals_against`) deixam de ser válidas nos rascunhos.
+- `GET /api/v1/staff/club-tournaments/{id}/standings` (gestor do clube e admin): inclui jogos ainda não publicados; o endpoint público continua só com publicados.
+- Painel: formulário do rascunho com «Ordem fixa dos critérios» + «Personalizar a ordem dos critérios» / «Repor a ordem fixa»; ecrã «Jogos» com cartão «Classificação» (fechado até abrir) para liga, grupos e liga+eliminatória.
+- Flutter: etiquetas dos novos critérios.
+- Testes: +8 unitários (**496**), +3 integração (**396**), +2 web (**130**), Flutter 175 (asserções novas no teste existente).
+
+### Como testar à mão
+1. `make up`. Torneio de liga com 3–4 equipas (`make team-sim ACTION=fill-all …`), fechar inscrições (`UPDATE tournaments SET registration_closed_at…` como antes: `registration_closes_at = now() - interval '1 minute'`), gerar jogos no painel («Jogos»), sem publicar.
+2. «Ver classificação»: todas a 0 pontos, empatadas.
+3. Marcar resultados: `docker compose exec -T postgres psql -U gamehall -d gamehall -c "UPDATE games SET status='finished', home_goals=2, away_goals=0 WHERE match_number=1 AND tournament_id=(SELECT id FROM tournaments WHERE name ILIKE '%NOME%' LIMIT 1)"`; recarregar a classificação (a equipa da casa sobe).
+4. Empate total: resultados em ciclo (A>B, B>C, C>A) → «Empate por decidir» nas três.
+5. Rascunho: critérios bloqueados por defeito; «Personalizar» permite remover/reordenar; «Repor» volta à ordem fixa.
+6. App: o torneio mostra os critérios com os nomes novos.
+
+### O que pode partir
+Qualquer sítio que ainda use as chaves antigas de desempate; testes de integração que assumam o nome de um critério antigo; `StandingsCalculator` em torneios de grupos (ordem dentro do grupo).
+
+### Logs a colar
+Saída de `make test` / `make test-integration` e do `flutter test` se falharem.
+
+---
+
+## 2026-12-03 — Passo 14i: equipa que se retira e jogos anulados / decididos administrativamente
+
+Estado: ✅ **validada pelo Hugo em 2026-12-03** (488 unitários, 393 integração, 128 web, 175 Flutter; testada à mão). Correções durante a validação: rota `/roster` (a `/teams` já existia) e botão «Jogos» também com o torneio a decorrer. **Pedido para uma fase posterior:** o gestor não deve poder pôr o torneio a decorrer sem ter gerado e publicado os jogos (senão a página de jogos e a classificação dos jogadores ficam vazias).
+
+### Decisões do Hugo (2026-12-02)
+Dois estados especiais de jogo (anulado; decidido administrativamente 1–0 sem marcadores nem cartões). O gestor retira a equipa com motivo obrigatório e auditoria, sem pedido ao admin, e fica avisado de que um motivo inválido o obriga a reembolsar. Sem reembolso automático nem registo na página de reembolsos: se a equipa contestar junto da GameHall e for justo, reembolsa-se nessa altura. Saída por vontade própria (antes ou depois de começar, paga ou não) sem reembolso, registada pelo gestor no painel. Eliminatória: o adversário passa à fase seguinte, haja ou não 2.ª mão. Grupos e fase de liga: anulam-se os jogos da equipa. Só painel (sem avisos). Poderes manuais: anular/repor, decidir vencedor, pôr equipa num lugar, (refazer grupos: ver abaixo). Classificação real com campo neutro: 14i-2.
+
+### O que mudou
+- **Migração 045** (aditiva): `teams.withdrawn_at/withdrawn_kind('voluntary'|'manager')/withdrawn_reason` (com `ck_teams_withdrawn`); `games.annulled_at, status_before_annul, decided_administratively, admin_winner_team_id, admin_reason`. Um jogo anulado usa o estado que já existia (`cancelled`) com `annulled_at` preenchido; a app mostra «Cancelado» por agora.
+- `Modules/Formats/Withdrawal.cs` (puro): `Plan` (retirada) e `DecideTie` (decidir um confronto; preenche «Vencedor/Perdedor do jogo N / confronto N» dos jogos seguintes). Grupos/liga: anula os jogos da equipa e avisa quantas restam; eliminatória: jogo único 1–0 para o adversário, ida e volta com jogos por jogar anulados e o confronto decidido a favor do adversário; adversário ainda por definir: só avisa; as duas saem: jogo ignorado; a equipa que sai não ocupa o lugar do derrotado (3.º lugar).
+- `Modules/Staff/TournamentWithdrawals.cs`: `GET club-tournaments/{id}/roster` (gestor e admin; a rota `/teams` já existia na 13c-1); `POST …/teams/{teamId}/withdraw` (`kind`, `reason`, `preview`; com `preview:true` só mostra o plano); `POST …/games/{gameId}/annul`, `…/restore`, `…/administrative` (escolher o vencedor), `PUT …/games/{gameId}/teams` (pôr equipa num lugar simbólico). Só o gestor do clube, torneio em `registration_closed` ou `ongoing` e não suspenso. Tudo na mesma transação e auditado (`tournament.team_withdrawn`, `game.annulled`, `game.restored`, `game.decided_administratively`, `game.slot_set`).
+- Equipas retiradas deixam de contar na geração de jogos, na lista de equipas e na classificação pública; jogos anulados não contam (a classificação só conta jogos `finished`); o 1–0 administrativo conta como vitória normal.
+- `GET …/games` devolve `annulled`, `decidedAdministratively`, `adminReason`, `adminWinnerTeamId`, `homeWithdrawn`, `awayWithdrawn`.
+- Painel: cartão «Equipas que saem e jogos especiais» no ecrã «Jogos» (fechado até abrir): lista de equipas com quem saiu, «Retirar» com «Ver o que muda» antes de confirmar (e o aviso de reembolso), e «Alterar um jogo» (anular, repor, decidir vencedor, pôr equipa num lugar). O admin só vê.
+- O botão «Jogos» da lista de torneios publicados passa a aparecer também com o torneio **a decorrer** (antes só com inscrições fechadas).
+- Testes: `WithdrawalTests` (+10 → **488 unitários**), 9 de integração (→ **393**), 8 web (→ **128**). Flutter sem alterações (175).
+
+### O que ainda não está feito (a combinar)
+- **Refazer os grupos** com as equipas que sobram num torneio já a decorrer: só funciona hoje com as inscrições fechadas e sem resultados (as equipas retiradas já ficam de fora). Refazer depois de haver resultados obriga a decidir o que acontece aos jogos jogados.
+- Lugares vindos de grupos («1.º Grupo A») não se preenchem sozinhos: o gestor usa «Pôr equipa num lugar». O preenchimento automático depende do lançamento de resultados.
+- Classificação real com os desempates da 14d e o campo neutro: **14i-2**.
+- A app mostra «Cancelado» num jogo anulado e ainda não esconde equipas retiradas nas listas.
+
+### Como testar à mão
+1. Torneio com inscrições fechadas (`make team-sim ACTION=fill-all`, fechar inscrições), gera uma liga em «Jogos». Abre «Gerir equipas e jogos», carrega em «Retirar» numa equipa: «Ver o que muda» mostra 3 jogos anulados. Confirma: a equipa fica riscada e os jogos aparecem «Anulado».
+2. Eliminatória de 4 equipas: gera, põe o torneio a decorrer (`UPDATE tournaments SET status='ongoing' …` via `docker compose exec -T postgres psql -U gamehall -d gamehall -c "…"`), retira uma equipa da meia-final: o jogo fica «Decidido administrativamente (0–1)» e o adversário aparece na final.
+3. «Alterar um jogo»: anular com motivo, repor; decidir vencedor; pôr uma equipa num lugar «Vencedor do jogo N».
+4. Com «Retirada pelo gestor» aparece o aviso do reembolso.
+
+### O que pode partir
+A compilação do C# (`Withdrawal.cs`, `TournamentWithdrawals.cs`), a migração 045 e as consultas de `GET games` e da classificação pública (agora com `withdrawn_at IS NULL`).
+
+### Logs a colar se algo correr mal
+`make test`, `make test-integration`, `make web-test` e `flutter test`; em erro de compilação, as linhas do `dotnet build`.
+
+---
+
+## 2026-12-01 — Passo 14h: durações do jogo, intervalo, prolongamento e campo neutro
+
+Estado: ✅ **validada pelo Hugo em 2026-12-02** (478 unitários, 120 web, 175 Flutter; integração a passar e testada à mão). A 14g ficou validada pelo Hugo (468/376/113/175).
+
+### Decisões do Hugo (2026-12-01)
+Predefinições por modalidade em `platform_settings` e valores efetivos no torneio; o gestor altera até o 1.º jogo começar (só aí fixa); prolongamento ligado por defeito nas eliminatórias e desligado em liga/grupos (sem prolongamento, o empate vai para penáltis); margem do calendário em `platform_settings`; verificador de capacidade usa as durações do torneio e só **avisa** do prolongamento; interruptor «campo neutro» no painel; relógio do jogo (4d) e jogo interrompido (4e) fora; torneios existentes preenchidos com as predefinições.
+
+### O que mudou
+- **Migração 044** (aditiva): chaves em `platform_settings` (`part_minutes_<modalidade>`, `break_minutes_…`, `extra_part_minutes_…`, `extra_pause_minutes_…`, `schedule_margin_minutes`); colunas em `tournaments` (`part_minutes`, `break_minutes`, `extra_time_enabled`, `extra_part_minutes`, `extra_pause_minutes`) com limites (5–60 / 0–30 / 0–30 / 0–30); os torneios existentes são preenchidos com as predefinições; um *trigger* preenche os torneios novos (qualquer `INSERT`, incluindo testes e demonstração) com as predefinições da modalidade, e prolongamento ligado quando o formato tem eliminatória.
+- `Modules/Formats/MatchDurations.cs` (puro): limites, validação, tempo extra possível, tempo reservado por jogo (2 partes + intervalo + margem); `GameCapacity.SlotMinutes(parte, intervalo, margem)`.
+- `Modules/Staff/DurationSettings.cs`: lê as predefinições; `GET /api/v1/staff/formats/defaults` (margem, durações por modalidade e limites).
+- `PATCH /api/v1/staff/club-tournaments/{id}/durations` (só o gestor do clube): altera durações, prolongamento e campo neutro; valida os limites; uma liga sem eliminatórias não liga o prolongamento (400); **fixas** quando o torneio está a decorrer/terminado/cancelado ou há um jogo a decorrer/terminado (409 `durations_locked`); auditoria `tournament.durations_changed`.
+- `GET …/generation` passa a devolver `durations`, `durationsLocked`, `hasKnockout`, `defaults` e `limits`.
+- `POST /formats/proposals/preview`: aceita `partMinutes`, `breakMinutes`, `extraTimeMinutes`; o que faltar vem das predefinições da plataforma (incluindo a margem); com prolongamento numa eliminatória devolve um aviso (`notes`), sem o reservar no calendário.
+- Painel: cartão «Durações e campo neutro» no ecrã «Jogos» (tempo da parte, intervalo, prolongamento, campo neutro, «Repor predefinições»; fixo e sem botões quando já começou; o admin só vê); no ecrã «Formatos» (propostas) a margem predefinida vem da plataforma e há campos de parte, intervalo e prolongamento possível.
+- Testes: `MatchDurationsTests` (+10 → **478 unitários**), 8 de integração (→ **384**), 7 web (→ **120**). Flutter sem alterações (175). `Seed.TournamentAsync` ganhou o parâmetro `sport` (por defeito `futsal`, como antes).
+
+### O que ainda não está feito (a combinar)
+- O admin **alterar as predefinições** pelo painel (hoje só na base de dados; seria pelo pedido de dois admins, como as outras definições críticas).
+- O **campo neutro ainda não muda a classificação real** (`StandingsCalculator` é anterior ao motor da 14d); entra com o recálculo único da 14i.
+- O relógio de jogo não usa ainda estas durações (4d, mais tarde).
+
+### Como testar à mão
+1. Torneio com inscrições fechadas → «Jogos» → cartão «Durações e campo neutro»: mudar a parte para 30, guardar; recarregar e confirmar. Num torneio só de liga não aparece prolongamento.
+2. «Repor predefinições» devolve os valores da modalidade (F7 25/15…).
+3. Tentar valores fora dos limites (parte 3 ou 61): aparece o erro junto ao campo.
+4. Pôr um jogo «a decorrer» na base de dados: o cartão fica fixo e o PATCH devolve 409.
+5. «Formatos» → «Propostas» → «Avisar se os jogos cabem»: a margem vem preenchida (20); com «Prolongamento possível» numa eliminatória aparece o aviso.
+
+### O que pode partir
+Compilação do C#; a migração 044 (*trigger* em `INSERT` de torneios: criação de torneios no painel, demonstração e testes); a leitura das propostas (agora assíncrona).
+
+### Que log colar
+`make test`, `make test-integration`, `make web-test`, `flutter test`.
+
+---
+
+## 2026-12-01 — Passo 14g: app do jogador com os jogos gerados
+
+Estado: ✅ validado pelo Hugo (2026-12-01): 468 unitários, 376 integração, 113 web, 175 Flutter, `flutter analyze` limpo. Extra: `team-sim` passou a gerar cores quando a paleta de 16 acaba.
+
+### Decisões do Hugo (2026-12-01)
+Jogos sem equipa mostram o texto de origem; ida e volta com label e, no quadro, numa só caixa; sem data/local ficam «Agendado» e, quando houver, ordenam-se por data; grupos na classificação e jogos na aba própria (já existia); quadro com a eliminatória inteira; notificação «jogos publicados» só quando houver data e local (16c). Agregado: «faz como achares melhor» → **fica para depois** (só faz sentido com resultados).
+
+### O que mudou
+- **API dos jogadores** (`GameRow`/`GameDto`, `GameStore.GameSelect`): novos campos `homeSource`, `awaySource`, `leg` (0 único, 1 ida, 2 volta), `tieNumber`. Campos novos no fim do `GameDto`, com valor por omissão (nada existente parte).
+- **App**: `GameTeam.source` (o rótulo é nome → origem → «A definir»); `Game.leg`, `tieNumber`, `legLabel` («Ida»/«Volta») e título «Meias-finais · Ida»; `BracketRound.ties`/`BracketTie` juntam ida e volta numa só caixa com «Ida e volta» e os golos de cada equipa por jogo («2 · 3»); tocar na caixa de ida e volta abre uma folha com os dois jogos; cartões sem data mostram «Data por definir».
+- A ordenação por data já estava certa (jogos com data primeiro; sem data por ronda e número).
+- Testes: +1 integração (jogos publicados expõem origem, ida/volta e confronto → **376**), +5 Flutter (→ **175**). Unitários 468 e web 113 sem alterações.
+
+### Como testar à mão
+1. Torneio com jogos gerados e **publicados**: na app, aba «Jogos»: os jogos da eliminatória mostram «Vencedor do jogo N»/«1.º Grupo A» e «Data por definir».
+2. Aba «Quadro»: eliminatória inteira desde o início; com ida e volta (gerar com «Eliminatória em ida e volta»), cada confronto é uma só caixa «Ida e volta».
+3. Antes de publicar, a app não mostra nada.
+
+### O que pode partir
+Compilação do C#/Dart; o quadro e o cartão de jogo (`bracket_tab.dart`, `game_widgets.dart`).
+
+### Que log colar
+`make test`, `make test-integration`, `flutter test`, `flutter analyze`.
+
+---
+
+## 2026-12-01 — Passo 14f-2: gravar os jogos gerados (gestor), voltar a gerar e publicar
+
+Estado: ✅ validado pelo Hugo (2026-12-01, também à mão): 468 unitários, 375 integração, 113 web. Correções após a 1.ª corrida: numeração dos jogos dos grupos (já vinha seguida; deixou de se somar deslocamento) e teste da suspensão (`suspended_by` e motivo). A 14f-1b ficou validada pelo Hugo (451 unitários, 364 integração, 104 web).
+
+### Decisões do Hugo (2026-12-01)
+1. Só o gestor e os admins veem os jogos gerados; os jogadores só depois de o gestor os **publicar** (botão simples «Publicar jogos»; o «Publicar calendário» com horas e locais é a 16c). 2. Só se gera com o torneio em «inscrições fechadas», não suspenso, com equipas confirmadas ≥ mínimo do torneio; só o gestor gera (o admin só vê). 3. A eliminatória inteira grava-se de uma vez, incluindo jogos ainda sem equipas. 4. Um só ecrã de geração, com os controlos da pré-visualização e o botão «Confirmar e gerar jogos». 5. Pode voltar a gerar enquanto nenhum jogo tiver resultado; apaga os jogos gerados (e horas/campos já definidos) com aviso e confirmação. Campo neutro por defeito ligado, por torneio.
+
+### O que mudou
+- **Migração 043** (aditiva): `tournaments.neutral_field` (defeito true), `format_config` (jsonb: configuração escolhida + semente), `games_generated_at`, `games_published_at`; `games.leg` (0 único, 1 ida, 2 volta), `tie_number`, `home_source`, `away_source`, `generated`.
+- `Modules/Formats/GameGeneration.cs` (lógica pura): transforma eliminatória, liga, grupos + eliminatória e liga + eliminatória em jogos. Equipas reais ficam com o id; os lugares por definir ficam com texto («1.º Grupo A», «1.º classificado», «Vencedor do jogo 5», «Perdedor do jogo 3»; em ida e volta «Vencedor do confronto N»). A numeração da eliminatória continua a seguir à dos grupos/liga. Erros do motor viram `GenerationException` (400).
+- `Modules/Staff/TournamentGames.cs` (endpoints em `/api/v1/staff/club-tournaments/{id}/…`): `GET generation` (estado e elegibilidade; gestor e admin), `GET games`, `POST generation/preview` (não grava), `POST generation` (gera; se já há jogos exige `replace: true`; tranca o torneio, valida o estado, mínimo de equipas e ausência de resultados; guarda a semente), `DELETE generation`, `POST generation/publish`. Auditoria: `tournament.games_generated`, `tournament.games_deleted`, `tournament.games_published`. Gestor de outro clube: 404; admin a escrever: 403.
+- `GameStore`: os jogos gerados ficam **invisíveis aos jogadores** até `games_published_at` (lista, próximo jogo, detalhe e classificação).
+- Painel: página `/torneios/:id/jogos` («Jogos» em cada torneio com inscrições fechadas): propostas com «Usar», opções por formato (voltas, limite, grupos por sorteio ou **à mão**, quantos passam, 3.º lugar, ida e volta, quem passa direto ao acaso/à mão), «Ver os jogos» (mesma semente ao confirmar; «Sortear de novo»), «Confirmar e gerar jogos», «Publicar jogos», «Voltar a gerar» (com caixa de confirmação) e «Apagar jogos».
+- Testes: `GameGenerationTests` (+17 → **468 unitários**), `TournamentGamesHttpTests` (+11 → **375 integração**), `games.test.tsx` (+9 → **113 web**).
+
+### Escolhas minhas (🟡 a confirmar)
+- Se já publicaste e voltas a gerar (sem resultados), os jogos novos ficam logo visíveis; o ecrã avisa.
+- Apagar os jogos volta a escondê-los e limpa a configuração gravada.
+- Os jogos gerados não têm hora nem campo: o ciclo de vida não os põe «a decorrer» sozinhos.
+
+### Como testar à mão
+1. Torneio com inscrições fechadas e equipas confirmadas → Torneios → «Jogos» → escolhe uma proposta → «Ver os jogos» → «Confirmar e gerar jogos». Na app dos jogadores os jogos **não** aparecem.
+2. «Publicar jogos» → aparecem na app.
+3. «Voltar a gerar» → só deixa confirmar com a caixa marcada; depois do 1.º resultado o botão desaparece.
+4. Admin: vê a lista, sem botões. Gestor de outro clube: 404.
+5. Eliminatória com 6 equipas, «Quem passa direto» à mão: as 2 escolhidas passam; os jogos das rondas seguintes aparecem com «Vencedor do jogo N».
+
+### O que pode partir
+Compilação do C# (nunca compilado aqui); a migração 043; a visibilidade dos jogos nos ecrãs dos jogadores (filtro no `GameStore`).
+
+### Que log colar
+Resultado de `make test`, `make test-integration`, `make web-test` e, se falhar, o erro completo.
+
+---
+
+## 2026-12-01 — Passo 14f-1b: propostas ajustadas à capacidade (dias, horário, campos, margem)
+
+Estado: ⚠️ backend escrito mas **não compilado nem executado** (sem dotnet no meu ambiente); web ✅ (`tsc`, `eslint` e 104 testes a passar). A 14f-1 ficou validada pelo Hugo (364 integração, 103 web, **447 unitários**; a minha estimativa de 467 estava errada por 20, passa a valer 447 como base).
+
+### Pedido do Hugo (2026-12-01)
+Com 12 equipas, liga e capacidade de 20 jogos, as 3 propostas excediam a capacidade (66, 132 e 24 jogos). Decidido: (1) ajustar o limite de jogos ao que cabe; (2) esconder o que não cabe quando alguma proposta couber; (3) aviso claro quando o ajuste deixa menos de 3 jogos por equipa; (4) trocar «jogos por campo e por dia» por **horário de cada dia** (ajustável dia a dia) com **margem entre jogos ajustável, 20 min por defeito**.
+
+### O que mudou
+- `GameCapacity.cs` (novo, lógica pura): duração de um jogo = 2 partes + intervalo 15 min + margem (F7 85 min, F9 95, F11 125, futsal 75 com margem 20); jogos por campo e dia = minutos do horário ÷ duração (arredondado para baixo); leitura de «HH:mm».
+- `FormatProposals`: com capacidade, a liga com limite oferece os **dois maiores limites de jogos que cabem** (em vez de 4/6/8); com liga + eliminatória o orçamento desconta os jogos da eliminatória; se alguma proposta cabe, **as que não cabem deixam de aparecer**; se nenhuma couber, mostram-se as mais próximas com «Precisa de X jogos e só cabem Y (aumenta os dias, os campos ou o horário)».
+- Endpoint de propostas: deixa de receber `days/venues/gamesPerVenueDay`; recebe `modality` (f7, f9, f11, futsal), `days` (lista de `{start, end}`), `fields` e `marginMinutes` (0–120, defeito 20). Devolve também `slotMinutes` e `gamesPerFieldPerDay`.
+- Painel → Formatos → «Propostas por formato»: caixa «Avisar se os jogos cabem», modalidade, campos, margem, horário por dia (adicionar e remover dias).
+- Testes: `GameCapacityTests` (+3), `FormatProposalsTests` (+1, 1 ajustado), `FormatsHttpTests` (1 reescrito), web (1 reescrito + 1 novo). Esperado: **unitários 451**, **integração 364**, **web 104**.
+
+### Como testar à mão (Formatos → Propostas por formato)
+1. 12 equipas, Liga, marca «Avisar se os jogos cabem», F7, 1 campo, margem 20, 1 dia 10:00–19:00 + «Adicionar dia» com 10:00–19:00 → «Cabem 12 jogos (85 min por jogo; 6 + 6)». Só aparecem ligas de 2 e de 1 jogo por equipa, com aviso de menos de 3 jogos.
+2. Muda para 2 dias × 2 campos ou alarga o horário até cada dia chegar às 6 jogos por campo e aparecem as de 3 jogos por equipa e mais.
+3. Margem 0 → «65 min por jogo»; dia 10:00–19:00 → 8 jogos por campo.
+4. Põe o fim antes do início → erro. Sem a caixa marcada → sem capacidade e sem avisos.
+5. 8 equipas, Eliminatória, capacidade de 10: só aparece o jogo único (7); a ida e volta (13) esconde-se.
+
+### O que pode partir
+Compilação do C# (nunca compilado aqui). Nada na base de dados foi tocado.
+
+---
+
+## 2026-11-30 — Passo 14f-1: propostas de estrutura por formato
+
+Estado: ✅ validado pelo Hugo (2026-12-01). A 14d ficou validada pelo Hugo (461 unitários, 363 integração, 101 web). **14e riscada** (mínimo/máximo de equipas já feitos na 13c-2b/13d; desistências na 14i; «gerar com as equipas que há» na 14f).
+
+### Decisões do Hugo (2026-11-30)
+1. Dentro do formato escolhido, o sistema dá **2 ou 3 alternativas**. 2. Pontuação como proposta (abaixo). 3. Dias e campos entram só como **aviso**, não bloqueiam. 4. Ao confirmar (14f-2) gravam-se os jogos **sem data nem local** («por marcar»). 5. O gestor pode **voltar a gerar** (apagar os jogos gerados e escolher outra proposta) enquanto não houver resultados.
+
+### O que mudou (14f-1: só o motor de propostas + pré-visualização; nada gravado)
+- `FormatProposals.cs` (lógica pura): para um formato (eliminatória, liga, grupos + eliminatória, liga + eliminatória) e N equipas confirmadas devolve até 3 propostas com título, resumo, total de jogos, mínimo de jogos garantidos por equipa, byes, pontuação, avisos e configuração (nº de grupos, quantas passam, melhores extra, quantas passam da liga, voltas, limite de jogos). Escolhe com variedade (primeiro uma por nº de grupos ou de apurados).
+- Pontuação (100 no início): −40 se alguma equipa tem menos de 3 jogos garantidos (liga e grupos); −10 grupos de tamanhos diferentes; −5 por bye; −20 se passam mais de metade das equipas; −50 se os jogos não cabem na capacidade (dias × campos × jogos por campo e dia, quando indicada); −2 por ida e volta; −10 por liga com limite de jogos. Desempate: menos jogos.
+- Nos grupos, junta-se automaticamente «melhores N-ésimos» para fechar o quadro sem byes, quando é possível.
+- Endpoint `POST /api/v1/staff/formats/proposals/preview` (admin ou gestor, só leitura).
+- Painel → Formatos → «Propostas por formato».
+- Testes: `FormatProposalsTests` (+6; propriedades: os totais batem com os construtores reais — grupos, liga, liga com limite, eliminatória — para 2 a 64 equipas, 128 na eliminatória), `FormatsHttpTests` (+1), web (+2). Esperado: **unitários 467**, **integração 364**, **web 103**.
+
+### Como testar à mão (Painel → Formatos → «Propostas por formato»)
+1. 8 equipas, Eliminatória → 2 propostas: jogo único (7 jogos) e ida e volta (13).
+2. 6 equipas, Liga → uma volta (15 jogos), ida e volta (30), 4 jogos por equipa (12). Com dias 1, campos 1, jogos por campo e dia 20 → a ida e volta (30) fica com aviso «só cabem 20» e desce na lista.
+3. 12 equipas, Grupos + eliminatória → até 3 propostas com números de grupos diferentes, sem avisos de «menos de 3 jogos» nas primeiras.
+4. 10 equipas, Liga + eliminatória → alternativas por nº de apurados (2, 4…) e voltas.
+5. 3 equipas, Grupos → «não há nenhuma proposta possível».
+6. Preenche só «Dias» sem os outros → erro.
+
+### O que pode partir
+Compilação do C# (nunca compilado aqui). Nada na base de dados foi tocado.
+
+### Seguinte
+14f-2: migração + gravar os jogos da proposta confirmada (sem data/local), voltar a gerar, ecrã de confirmação no painel e coluna `leg`. Só com o «pode avançar» do Hugo.
+
+---
+
+## 2026-11-30 — Passo 14d: classificação, desempates e decisão de confrontos
+
+Estado: ✅ validado pelo Hugo (2026-11-30: 461 unitários, 363 integração, 101 web).
+
+### Decisões do Hugo (2026-11-30)
+- **Eliminatória, regra fixa** (substitui a «lista de critérios do gestor» e a regra de golos fora dos documentos): resultado (ou agregado da ida e volta) → prolongamento (se ligado no torneio) → penáltis. Os penáltis são sempre o último recurso; **não há sorteio, golos fora nem cartões**. O gestor só escolhe se há prolongamento. Vale também para o 3.º lugar e a final.
+- **Classificação (liga e grupos)**, por esta ordem: pontos (3/1/0), diferença de golos, golos marcados, golos marcados fora de casa, vitórias, vitórias fora de casa, desempenho dos adversários enfrentados (pontos, depois diferença de golos, depois golos marcados deles), fair play (amarelo 1, vermelho 3; menos é melhor). **Sem confronto direto.** Com várias equipas empatadas segue a mesma ordem. Se continuar tudo igual, **o gestor decide à mão** (também nos melhores N-ésimos); não há sorteio.
+- **«Campo neutro»**: interruptor por torneio, **ligado por defeito**; ligado, os critérios «fora de casa» não se aplicam. «Fora de casa» = a equipa que aparece em segundo no jogo.
+
+### O que mudou
+- `Standings.cs` (novo, lógica pura): `Compute` devolve a classificação com `Rank` partilhado e `Tied` quando há empate total (a ordem mostrada entre essas equipas é só alfabética). `GroupRanking` passa a usar este cálculo (`Compare` entre grupos com os mesmos critérios, sem os jogos contra o último dos grupos maiores, e com sinalização de empate por decidir).
+- `TieDecision.cs` (novo, lógica pura): decide um confronto; erros `penalties_before_extra_time`, `unexpected_extra_time`, `unexpected_penalties`, `invalid_penalties`, `invalid_legs`, `invalid_score`, `invalid_teams`.
+- Endpoints (admin ou gestor, só leitura): `POST /api/v1/staff/formats/standings/preview` (equipas + jogos + campo neutro + quantas passam → tabela, empates por decidir, empate na linha de apuramento) e `POST /api/v1/staff/formats/tie/preview`.
+- Painel → Formatos: «Classificação e desempates» (escreves as equipas e os jogos «Casa 2-1 Fora», cartões opcionais «; 1,0,0,1») e «Decisão de um confronto» (jogo único ou ida e volta, prolongamento, penáltis).
+- Ainda **sem** ecrã para a comparação entre grupos (`GroupRanking.Compare`): só testes unitários. O botão para o gestor decidir os empates fica para a 14f (quando houver jogos gravados).
+- Testes: `StandingsTests` (+8, incl. propriedades com 200 temporadas aleatórias e independência da ordem dos jogos), `TieDecisionTests` (+5), `FormatsHttpTests` (+2), web (+4). Esperado: **unitários 461**, **integração 363**, **web 101**.
+
+### Como testar à mão
+Painel → Formatos → «Classificação e desempates»:
+1. Equipas X, Y, P, Q; jogos «X 2-1 P» e «Q 1-2 Y»; campo neutro **ligado** → X e Y empatados (aviso «o gestor decide à mão»). Desliga o campo neutro → Y passa à frente (marcou 2 fora).
+2. Equipas X, Y, P, Q; jogos «X 1-0 P ; 1,0,0,0» e «Y 1-0 Q» → Y à frente (menos fair play).
+3. Põe «quantas passam» = 1 num empate no topo → aviso de que o gestor tem de decidir quem passa.
+Painel → Formatos → «Decisão de um confronto»:
+4. Jogo 1-1 → «falta o prolongamento». Prolongamento 1-0 → passa A no prolongamento. Prolongamento 0-0 → «falta os penáltis»; penáltis 4-3 → passa A nos penáltis; 3-3 → erro.
+5. Desliga «O torneio tem prolongamento» e põe 1-1 → vai direto aos penáltis.
+6. Ida e volta: 1-0 e 0-1 (golos de A-B em ambas) → empate, sem golos fora.
+
+### O que pode partir
+Compilação do C# (nunca compilado aqui). `GroupRanking.Table`/`Compare` mudaram de critérios (testes existentes mantidos). Nada na base de dados foi tocado.
+
+### Log a colar se algo correr mal
+Linhas `Failed` de `make test` e `make test-integration`, ou o erro de compilação do `make up`.
+
+---
+
+## 2026-11-29 — Passo 14c-4: separar «liga» de «liga + eliminatórias» no painel
+
+Estado: ✅ validado pelo Hugo (2026-11-30).
+
+### O que mudou (pedido do Hugo)
+- Formatos → Liga: nova caixa **«Depois da liga há eliminatórias»**, desligada por defeito. Desligada: só o calendário da liga (termina na classificação final). Ligada: aparece o cartão «Depois da liga: eliminatória» e o quadro. Desligar limpa o quadro.
+- A opção «Fase de grupos» passa a «**Grupos + eliminatória**»: não existem torneios só com grupos (decisão do Hugo), por isso o apuramento faz sempre parte deste formato.
+- Testes: os 2 testes da liga + eliminatória passam a ligar a caixa; o 1.º verifica que o botão não existe com a caixa desligada. Esperado: **web 97** (igual), servidor sem alterações.
+
+### Como testar à mão
+Formatos → Liga: sem a caixa, não há cartão de eliminatória; marca-a e aparece; desmarca e desaparece. Formatos → «Grupos + eliminatória» mantém tudo como estava.
+
+---
+
+## 2026-11-29 — Passo 14c-3: liga + eliminatória
+
+Estado: ✅ validado pelo Hugo (2026-11-29, todos os testes passaram).
+
+### O que mudou
+- `LeagueAdvance.cs` (lógica pura): os *k* primeiros da liga (2 até ao nº de equipas) entram na eliminatória **por classificação: 1.º contra o último, 2.º contra o penúltimo…** (mesmo quadro da 14a, lugares «1.º classificado»…). Se *k* não é potência de 2, passam direto por defeito os melhores classificados; o gestor pode mudar para ao acaso ou à mão. 3.º lugar opcional (só existe se as duas meias-finais forem confrontos).
+- Endpoint `POST /api/v1/staff/formats/league/advance/preview` (admin ou gestor, só leitura).
+- Painel → Formatos → Liga: cartão «Depois da liga: eliminatória» (equipas que passam, quem passa direto, 3.º lugar) e «Ver quadro da eliminatória».
+- Testes: `LeagueAdvanceTests` (+5; propriedades para 2 a 64 equipas × todos os *k*), `FormatsHttpTests` (+1), web (+2). Esperado: **unitários 448**, **integração 361**, **web 97**.
+
+### Como testar à mão
+Painel → Formatos → Liga:
+1. 8 equipas, 4 passam → meias-finais 1.º × 4.º e 2.º × 3.º, 3 jogos.
+2. 12 equipas, 6 passam → passam direto o 1.º e o 2.º; 3.º × 6.º e 4.º × 5.º; 5 jogos.
+3. 10 equipas, 8 passam → quartos 1.º × 8.º, 4.º × 5.º, 2.º × 7.º, 3.º × 6.º; 7 jogos.
+4. 3 a passar com «3.º lugar» → erro (há bye nas meias-finais).
+5. «À mão» com «3.º classificado» e «6.º classificado» (6 apurados) → esses dois passam direto.
+
+### O que pode partir
+Compilação do C# (nunca compilado aqui). Nada na base de dados foi tocado.
+
+### Log a colar se algo correr mal
+Linhas `Failed` de `make test` e `make test-integration`, ou o erro de compilação do `make up`.
+
+---
+
+## 2026-11-29 — Passo 14c-2: quem passa dos grupos + quadro da eliminatória
+
+Estado: ✅ validado pelo Hugo (2026-11-29: 360 integração, 95 web).
+
+### O que mudou
+- `GroupAdvance.cs` (lógica pura): cada grupo apura *k* equipas (1 até o menor grupo − 1; predefinição 2) e, opcionalmente, as *n* melhores do lugar seguinte (ex.: melhores 3.os). O quadro reutiliza a eliminatória da 14a com lugares simbólicos («1.º Grupo A», «2.º melhor 3.º»).
+  - **Byes** (se o nº de apurados não é potência de 2): por defeito os melhores 1.º classificados; o gestor pode mudar para ao acaso ou à mão.
+  - **Emparelhamento cruzado**: tenta que ninguém apanhe, na 1.ª ronda, um adversário do próprio grupo (trocas dentro do mesmo lugar, depois quaisquer). Verificado à parte em Python para 1052 combinações (1 a 26 grupos, k = 1 a 3, melhores extra): só falha com **1 grupo** (inevitável).
+- `GroupRanking.cs` (lógica pura, **sem ecrã por agora**): tabela do grupo (pontos 3/1/0, diferença de golos, golos marcados, nome; os desempates a sério são da 14d) e `Compare` para comparar o mesmo lugar entre grupos: nos grupos maiores ignoram-se os jogos contra a equipa em último lugar (decisão do Hugo). Só tem testes unitários: ainda não há resultados no sistema.
+- Endpoint `POST /api/v1/staff/formats/groups/advance/preview` (admin ou gestor, só leitura).
+- Painel → Formatos → Fase de grupos: depois do sorteio, cartão «Passar à eliminatória» (equipas por grupo, melhores do lugar seguinte, quem passa direto, 3.º lugar) e «Ver quadro da eliminatória». O quadro é um **exemplo com classificação fictícia** (grupos A, B, C… por ordem): na prática cada lugar é preenchido pela classificação real, e os byes vão para os melhores 1.º reais.
+- Testes: `GroupAdvanceTests` (+7), `GroupRankingTests` (+5), `FormatsHttpTests` (+1), web (+2). Esperado: **unitários 443**, **integração 360**, **web 95**.
+
+### Como testar à mão
+Painel → Formatos → Fase de grupos:
+1. 10 equipas, 3 grupos, «Sortear grupos»; no cartão novo: 2 por grupo, 0 melhores, «Os melhores 1.º» → 6 apuradas, quadro de 8, 5 jogos; passam direto «1.º Grupo A, 1.º Grupo B»; 0 jogos do mesmo grupo.
+2. 16 equipas, 4 grupos de 4, 2 por grupo → 8 apuradas, 1.º Grupo A contra 2.º Grupo D, etc.
+3. 18 equipas, 6 grupos, 2 por grupo + 4 melhores 3.os → 16 apuradas.
+4. Muda para «À mão» e escreve lugares (ex.: 1.º Grupo C e 2.º Grupo A); uma escolha errada dá erro.
+5. Com grupos de 2 equipas só aparece «1» por grupo.
+
+### O que pode partir
+Compilação do C# (nunca compilado aqui). Nada na base de dados foi tocado.
+
+### Log a colar se algo correr mal
+Linhas `Failed` de `make test` e `make test-integration`, ou o erro de compilação do `make up`.
+
+---
+
+## 2026-11-29 — Passo 14c-1: fase de grupos (distribuição + calendário de cada grupo)
+
+Estado: ✅ validado pelo Hugo (2026-11-29, todos os testes passaram).
+
+### O que mudou
+- `Modules/Formats/GroupStage.cs` (novo, lógica pura): `Sizes` (tamanhos a diferir no máximo em 1, os primeiros grupos com mais uma equipa), `ValidGroupCounts` (1 a min(26, N/2): mínimo 2 equipas por grupo), `Draw` (sorteio com semente repetível) e `Manual` (grupos escolhidos pelo gestor; erros `group_too_small`, `unbalanced_groups`, `duplicate_team`, `empty_team_name`, `invalid_team_count`, `invalid_group_count`). Cada grupo é uma liga (`RoundRobin`, 1 ou 2 voltas); os jogos numeram-se de seguida de grupo em grupo (Grupo A primeiro).
+- Endpoint `POST /api/v1/staff/formats/groups/preview` (admin ou gestor, só leitura, nada gravado).
+- Painel → Formatos → «Fase de grupos»: nº de equipas ou nomes, nº de grupos (só os possíveis, com os tamanhos), voltas, semente; calendário de cada grupo; tabela «Mudar equipas de grupo» + «Aplicar grupos manuais» (avisa se os grupos diferem em mais de 1 equipa).
+- Testes: `GroupStageTests` (+7, propriedades para N = 2 a 64 × todos os nºs de grupos válidos × 1/2 voltas), `FormatsHttpTests` (+1), web (+3). Esperado: **unitários 431**, **integração 359**, **web 93**.
+
+### Como testar à mão
+Painel → Formatos → Fase de grupos:
+1. 10 equipas, 3 grupos → 4 + 3 + 3 equipas, 12 jogos; Grupo A com 6 jogos.
+2. Mesma semente duas vezes → mesmos grupos; outra semente → diferentes.
+3. Move uma equipa para outro grupo: aparece o aviso se ficar desigual; com grupos equilibrados, «Aplicar grupos manuais» mostra os teus grupos.
+4. 2 voltas: cada par joga duas vezes.
+5. 5 equipas: só 1 ou 2 grupos disponíveis.
+
+### O que pode partir
+Compilação do C# (nunca compilado aqui): se falhar, cola o erro. Nada na base de dados foi tocado.
+
+### Log a colar se algo correr mal
+Saída de `make test` e `make test-integration` (as linhas Failed).
+
+---
+
+## 2026-11-29 — Passo 14b-2: liga com limite de jogos por equipa
+
+Estado: ✅ validado pelo Hugo (todos os testes passaram, 2026-11-29). O algoritmo foi verificado à parte em Python para **todos** os N de 2 a 64 e todos os limites válidos (1457 combinações): grau regular, nenhum par repetido, casa/fora com diferença ≤ 1, jornadas sem equipas repetidas, N par com exatamente *p* jornadas e N ímpar com no máximo *p*+1.
+
+### O que mudou (pedido do Hugo)
+- `RoundRobin.ValidGameLimits(N)`: os limites possíveis. Cada equipa joga *p* jogos contra *p* adversários diferentes: só existe se **p ≤ N−1 e N×p é par**. Sem mínimo; p = N−1 (liga completa) é sempre válido, por isso há sempre pelo menos uma alternativa. 8 equipas: 1 a 7; 7 equipas: 2, 4, 6; 9 equipas: 2, 4, 6, 8.
+- `RoundRobin.BuildLimited(equipas, p, ordem, semente)`:
+  - N par: as primeiras *p* jornadas do método do círculo (emparelhamentos perfeitos: ninguém descansa).
+  - N ímpar (*p* par): cada equipa joga com os *p*/2 vizinhos de cada lado num anel; as jornadas saem de uma coloração de arestas de Misra-Gries (no máximo *p*+1 jornadas; em cada uma descansam as equipas sem jogo).
+  - Casa/fora por orientação de trilhos fechados (diferença ≤ 1 por equipa; 0 se *p* é par).
+  - Com sorteio, a ordem das equipas é baralhada com a semente (repetível); os adversários dependem dessa ordem. **Nota:** o sorteio escolhe quem é quem num padrão regular (não é uniforme sobre todos os grafos possíveis), mas todas as equipas têm o mesmo nº de jogos.
+  - Limite impossível → erro `invalid_game_limit` com a lista de alternativas. *p* = N−1 devolve a liga normal.
+- Endpoint `POST …/formats/league/preview`: novo `gameLimit`; resposta com `gameLimit`, `validLimits` (as alternativas para este nº de equipas) e `resting` (lista de quem descansa em cada jornada). **Limite + ida e volta** → `limit_with_two_legs` (decisão do Hugo: não se combinam).
+- Painel: caixa «Jogos por equipa» com só as alternativas válidas para o nº de equipas e texto «Com N equipas, cada equipa pode fazer …»; com limite, «Voltas» fica bloqueado; se o nº de equipas muda e o limite deixa de ser possível, volta a «Todos contra todos».
+- Regra futura (quando houver BD): o formato «liga com limite» só fica indisponível se `ValidGameLimits` estiver vazio (na prática nunca, para N ≥ 2).
+- Testes: `RoundRobinTests` (+6; propriedades para todos os N de 2 a 64 × todos os limites válidos × ordem), `FormatsHttpTests` (+1), web (+3). Esperado: **unitários 424**, **integração 358**, **web 90**.
+
+### Como testar à mão
+Painel → Formatos → Liga:
+1. 8 equipas: a lista «Jogos por equipa» mostra 1 a 6 (e a liga completa); escolhe 3 → 12 jogos em 3 jornadas, todas as equipas jogam em todas as jornadas.
+2. 7 equipas: só 2, 4, 6 (3 e 5 não aparecem). Escolhe 2 → 7 jogos, até 3 jornadas, com equipas a descansar («Descansam: …»).
+3. 7 equipas, 4 jogos, sorteio, semente 5 duas vezes → igual; semente 6 → diferente.
+4. Confere que cada equipa aparece exatamente *p* vezes e que ninguém joga duas vezes com a mesma equipa.
+5. Com limite escolhido, «Voltas» fica bloqueado.
+
+### O que pode correr mal
+Erro de compilação no servidor (sem compilador aqui): cola a saída de `make test`.
+
+---
+
+## 2026-11-29 — Passo 14a-2: eliminatória em ida e volta
+
+Estado: ✅ validado pelo Hugo (357 integração, 418 unitários, 87 web).
+
+### O que mudou (pedido do Hugo)
+- `Modules/Formats/KnockoutBracket.cs`: `Build(..., twoLegs, hosting, swapTies)`. Com ida e volta, **todas as rondas menos a final e o jogo do 3.º lugar** têm jogo de ida e de volta (a final e o 3.º lugar são jogo único). Cada jogo tem agora `Tie` (confronto) e `Leg` (0 = único, 1 = ida, 2 = volta); os lados «vencedor/derrotado de» referem o **confronto**. Os jogos numeram-se pela ordem em que se jogam (numa ronda: todas as idas, depois todas as voltas; o 3.º lugar antes da final).
+- **Campo da 1.ª mão** (sem «melhor colocada» numa eliminatória pura): **manual** (a 1.ª equipa do confronto recebe a 1.ª mão; `swapTies` troca confrontos à escolha) ou **sorteio** (`DrawFlips`: equilibrado por ronda, metade/metade, diferença ≤ 1 se houver confrontos ímpares; reproduzível com a semente). Limite conhecido: só equilibra dentro de cada ronda; entre rondas só com equipas reais (14f).
+- Endpoint de pré-visualização: `twoLegs`, `hosting` (manual|draw), `swapTies`; resposta com `twoLegs`, e `tie`/`leg` em cada jogo. Erro `invalid_swap` se se trocar um confronto que não é em ida e volta (final, inexistente).
+- Painel (Formatos → Eliminatória): caixa «Ida e volta», escolha «Quem recebe a 1.ª mão» e, em manual, botão «Trocar campo do confronto N» por confronto (mantém a semente: o quadro não muda).
+- Fora do âmbito: desempate do agregado (prolongamento, golos fora…) → 14d.
+- Testes: `KnockoutBracketTests` (+5; propriedades N = 2..64 em ida e volta × manual/sorteio × emparelhamento), `FormatsHttpTests` (+1), web (+2). Esperado: **unitários 418**, **integração 357**, **web 87**.
+
+### Como testar à mão
+Painel → Formatos → Eliminatória, 8 equipas, marca «Ida e volta»:
+1. Quartos: 8 jogos (4 idas e depois 4 voltas); meias: 4 jogos; final: 1 jogo. Total 13 (14 com 3.º lugar).
+2. Jogo da volta tem os campos trocados em relação à ida do mesmo confronto.
+3. Manual: «Trocar campo do confronto 2» troca só esse confronto; as equipas não mudam.
+4. Sorteio, 16 equipas, mesma semente duas vezes → igual; nos oitavos, 4 de 8 confrontos trocados.
+5. Final e 3.º lugar nunca têm ida e volta. 3 equipas com 3.º lugar → erro como antes.
+
+### O que pode correr mal
+Erro de compilação no servidor (sem compilador aqui): cola a saída de `make test`.
+
+---
+
+## 2026-11-29 — Passo 14b: liga (todos contra todos) + pré-visualização
+
+Estado: ⚠️ web **testada aqui** (85 testes, `tsc` e `eslint` limpos); servidor **não compilado nem executado aqui** (sem dotnet). O algoritmo foi verificado à parte em Python (N = 2 a 64: cada par joga uma vez, diferença casa/fora ≤ 1).
+
+### O que mudou
+- `Modules/Formats/RoundRobin.cs` (código puro): método do círculo (tabelas de Berger) para qualquer N de 2 a 64. N ímpar: uma equipa descansa em cada jornada (equipa «fantasma»). **1 volta ou ida e volta** (a 2.ª volta repete as jornadas com os campos trocados). Em cada volta, casa/fora de cada equipa difere no máximo em 1 (zero com ida e volta). Distribuição das equipas: ordem de inscrição ou sorteio com semente (mesmo `Shuffle` da 14a). Erros: `invalid_team_count`, `invalid_legs`, `duplicate_team`, `empty_team_name`.
+- `POST /api/v1/staff/formats/league/preview` (admin e gestor, só leitura): `teamCount` ou `teams[]`, `legs` (1|2), `order` (registration|random), `seed`. Devolve jornadas, jogos (casa/fora) e quem descansa. O endpoint da eliminatória passou a partilhar a leitura das equipas (mesmo comportamento).
+- Painel: «Formatos» tem agora um seletor **Formato** (Eliminatória | Liga) e o formulário `LeagueForm.tsx`.
+- Fora do âmbito (de propósito): pontos e desempates (já existem em `StandingsCalculator`), liga + eliminatória (14c), `leg` na base de dados (14d/14f).
+- Testes: `RoundRobinTests` (6; propriedades N = 2..64 × 1/2 voltas × ordem × sorteio), `FormatsHttpTests` (+1), web (+2). Esperado: **unitários 413**, **integração 356**, **web 85**.
+
+### Como testar à mão
+`make up`, painel → **Formatos** → Formato «Liga»:
+1. 4 equipas, uma volta → 3 jornadas, 6 jogos: J1 Equipa 1–4 e 2–3; J2 4–2 e 3–1; J3 3–4 e 1–2.
+2. 5 equipas → 5 jornadas, 10 jogos; em cada jornada uma equipa descansa (todas descansam uma vez).
+3. 5 equipas, ida e volta → 10 jornadas, 20 jogos; a volta repete as jornadas com casa/fora trocados.
+4. 6 equipas, sorteio, semente 5 duas vezes → igual; semente 6 → diferente.
+5. 1 ou 65 equipas → erro; nomes repetidos → erro.
+6. Confere que ninguém joga duas vezes na mesma jornada e que a Equipa 1 não joga sempre em casa.
+
+### O que pode correr mal
+Erro de compilação no servidor (sem compilador aqui): cola a saída de `make test`.
+
+---
+
+## 2026-11-29 — Passo 14a: eliminatória (lógica pura) + pré-visualização no painel
+
+Estado: ✅ validado pelo Hugo (355 integração, 407 unitários, 83 web).
+
+### O que mudou
+- **Regra dos byes (Hugo, 2026-11-28):** se o nº de equipas não é potência de 2, o gestor escolhe quem passa direto: **por ordem de inscrição**, **ao acaso** (com semente) ou **à mão**. O sistema nunca decide sozinho. (A alternativa é mudar de formato.)
+- `Modules/Formats/KnockoutBracket.cs` (código puro, sem BD): `PickByes`, `Build`, `SeedOrder`, `Shuffle` (determinístico, xorshift próprio), `KnockoutPlan`. Ordem padrão de sementes (1 contra o último…), byes nas melhores posições, jogo do 3.º lugar só se as duas meias-finais forem jogos (senão `third_place_unavailable`; com 2 equipas ou 3 não há). 2 a 128 equipas, nomes únicos.
+- `Modules/Formats/FormatsEndpoints.cs`: `POST /api/v1/staff/formats/knockout/preview` (admin e gestor). **Não grava nada.** Corpo: `teamCount` ou `teams[]`, `byeMode` (registration|random|manual), `byeTeams[]`, `pairing` (registration|random), `thirdPlace`, `seed`. Devolve também a semente usada.
+- Painel: página **Formatos** (`/formatos`, menu «Formatos» para admin e gestor), `FormatsPage.tsx`, `lib/admin.ts` (`previewKnockout`, `slotLabel`).
+- Testes: `KnockoutBracketTests` (unitários; propriedades para N=2..64 × byes × emparelhamento × 2 sementes: n−1 jogos, cada equipa entra uma vez, ninguém joga contra si, byes não jogam na 1.ª ronda, um só jogo final, etc.), `FormatsHttpTests` (+3 de integração), `formats.test.tsx` (+3 web).
+- Esperado: **unitários 398 + novos** (corre `make test` e diz-me o total), **integração 355** (352 + 3), **web 83**.
+
+### Como testar à mão
+`make up`, entrar no painel (gestor ou admin), menu **Formatos**:
+1. 8 equipas → 7 jogos, quartos (1–8, 4–5, 2–7, 3–6), meias, final.
+2. 6 equipas, «Por ordem de inscrição» → Equipa 1 e 2 passam direto (aparecem logo nas meias-finais).
+3. 6 equipas, «À mão», uma só equipa escolhida → erro; duas → OK.
+4. 11 equipas, «Ao acaso», semente 5 duas vezes → quadro igual; semente 6 → diferente.
+5. 3 equipas com 3.º lugar → erro (não há meias-finais a sério). 6 equipas com 3.º lugar → 6 jogos.
+6. Escreve nomes (um por linha) em vez do número.
+
+### O que pode correr mal
+Sem compilador aqui, o servidor pode ter um erro de compilação; se `make test` falhar, cola a saída. O comportamento de byes só a olho: diz-me se o quadro te parece justo.
+
+---
+
+## 2026-11-28 — Passo «Apagar conta de líder»: líder aleatório, confirmações e avisos
+
+Estado: ✅ validado pelo Hugo (352 de integração, testado à mão).
+
+### O que mudou
+- **Correção ao meu relatório de revisão:** disse que ao apagar a conta o líder ficava sem substituto. Não era verdade: `AnonymizeUserAsync` já passava o cargo ao membro **mais antigo**. O que faltava era (a) escolha **aleatória** (pedido do Hugo), (b) passar as **confirmações de datas pendentes** ao novo líder (ficavam com o utilizador removido e expiravam em reembolso), (c) **avisar** os membros.
+- `Modules/Auth/AuthStore.cs`: por cada equipa liderada com outros membros, escolhe um membro ao acaso (`ORDER BY random()`), passa o cargo, passa as confirmações pendentes, avisa o novo líder («Agora és o líder») e os restantes («A equipa tem novo líder»). Equipas só com o líder continuam a ser apagadas.
+- `NotificationTexts.cs`: `LeaderChangedTitle/Text`. Usa o tipo `now_leader` já existente: **sem alterações na app**.
+- Testes: `TeamFlowTests` (+2): líder aleatório + confirmação + avisos; líder sozinho apaga a equipa. Esperado: **352** de integração.
+
+### Como testar à mão
+Equipa com 3 jogadores; apagar a conta do líder (app: Perfil → apagar conta); ver na BD `host_user_id` e as notificações dos outros dois.
+
+### O que pode correr mal
+Não corre aqui; o `ORDER BY random()` e o `NOT IN (@UserId, @Host)` são SQL simples. Se `make test-integration` falhar, cola o erro.
+
+### Também detetado (não alterado)
+`SixLabors.ImageSharp 3.1.12` tem vulnerabilidades conhecidas (avisos NU1902/NU1903 em cada build) e `System.Formats.Cbor 9.0.0` uma moderada. Proposta: atualizar versões num passo à parte.
+
+---
+
+## 2026-11-28 — Fecho da 13d e notas de planeamento (só documentação)
+
+Sem código. 13d-1 e 13d-2 validadas pelo Hugo (350 integração, 398 unitários, 80 web, Flutter, testes à mão).
+- **Adiado para depois da Fase 14:** terminar torneio; retoma de torneio a decorrer (decisão final do gestor).
+- **Pedido de datas:** bloqueado quando o torneio já tem jogos (a implementar na Fase 14); passará a ser por jogo depois da 14/16.
+- **Novo 14j:** editar a capa de torneios publicados.
+- **Torneio suspenso:** o servidor já bloqueia edição, cancelamento e prolongamento (`tournament_suspended`); o ponto levantado por mim não era um problema.
+- Próximo: revisão completa do código (só relatório) antes da Fase 14.
+
+---
+
+## 2026-11-28 — Passo 13d-2: mudar as datas depois do 1.º pagamento + confirmação dos líderes
+
+Estado: ⚠️ servidor e Flutter **não compilados nem executados aqui** (sem dotnet/flutter); painel: tsc e **80 testes web** ✔. A 13d-1 foi validada pelo Hugo (347/347).
+
+### O que mudou
+- **Pedido do gestor** `tournament_dates_request` (novo início/fim) para torneios publicados, não suspensos, que ainda não começaram e **já tiveram pagamentos** (antes do 1.º pagamento o gestor edita as datas diretamente). Decide **1 admin, sem reautenticação**.
+- **Validações** (ao pedir e outra vez ao aprovar): início no futuro; fim ≥ início; o fim das inscrições tem de respeitar a regra do fecho para o novo início (até às 23:59 de 2 dias antes); as datas têm de ser diferentes das atuais; as datas podem andar para trás ou para a frente. Enquanto houver equipas por responder à mudança anterior não se abre outro pedido.
+- **Aprovado:** as datas mudam; **todos os membros** recebem aviso (push + centro de notificações, `tournament_changed`). O **líder de cada equipa que já pagou** recebe também um pedido de confirmação (novo tipo `dates_confirmation`, push + central, sem email) com **prazo de 48 h**. Equipas sem pagamentos só recebem o aviso.
+- **Resposta do líder** (`POST /api/v1/date-confirmations/{id}/answer`, `{ "continue": true|false }`): «continuar» confirma; «não», **ou silêncio até ao prazo**, = reembolso total (o que os jogadores realmente pagaram, em `refunds_due`), os membros são avisados e a equipa sai do torneio (é apagada). A expiração corre no trabalho de fundo do minuto a minuto.
+- **Admin pode ajustar o prazo** (`POST /staff/club-tournaments/{id}/date-confirmations/deadline`, 1 a 168 h a contar de agora). Gestor e admin veem quem já respondeu (`GET …/date-confirmations`).
+- **Painel:** gestor → botão «Mudar datas» (só com pagamentos) e «Confirmações das datas»; admin → «Confirmações das datas» com «Ajustar prazo» na página Torneios; o pedido aparece em Pedidos com as novas datas.
+- **Flutter:** cartão «Confirma as novas datas» nas notificações com **Continuar** / **Sair e ser reembolsado** (enquanto pendente; depois mostra o resultado).
+- Migração `042` (tabela `tournament_date_confirmations`).
+
+### Testes
+Unitários (+6 regras das datas, + lista de tipos de notificação atualizada); integração (+3: pedido com validações/permissões/aprovação sem reautenticação/avisos; confirmar vs sair com reembolso; expirar + ajuste do prazo); web (+6 desde a 13d-1: 3 da 13d-1 já contadas → agora 80); Flutter (+2). Esperado: integração 347 → **350**, web **80**, Flutter +2.
+
+### Como testar à mão (o tempo simula-se por SQL)
+1. Torneio aberto com pagamentos (equipas «confirmada» do `team-sim`, com preço de inscrição > 0 e `share_cents` > 0) e início longe (`starts_on = current_date + 20`).
+2. Gestor → Mudar datas → data inválida mostra o erro; data válida abre o pedido. Admin aprova em Pedidos (sem pedir reautenticação).
+3. `SELECT team_name, status, deadline_at FROM tournament_date_confirmations;` mostra 1 linha por equipa que pagou. No telemóvel do líder aparece o cartão.
+4. Líder «Continuar» → `confirmed`. Outro líder «Sair» → equipa apagada + `refunds_due` com o valor pago.
+5. Silêncio: `UPDATE tournament_date_confirmations SET deadline_at = now() - interval '1 minute' WHERE status='pending';` e em ≤ 1 min a equipa sai com reembolso.
+
+### O que pode partir
+- Compilação do servidor e do Flutter (nada compilado aqui). Logs: `make up`, `make test-integration`, `flutter analyze`/`flutter test`.
+- A equipa que sai é **apagada** (os reembolsos guardam o nome da equipa). Se saírem equipas confirmadas, as vagas libertam-se e a fila de espera pode ocupá-las.
+- A resposta HTTP do líder não tem teste de integração próprio (testado pelo serviço); validar à mão na app.
+
+---
+
+## 2026-11-28 — Passo 13d-1: torneio abaixo do mínimo de equipas «à espera de decisão do gestor»
+
+Estado: ⚠️ servidor **não compilado nem executado aqui** (sem dotnet); painel: tsc e **77 testes web** ✔. A 13c-6 foi validada pelo Hugo.
+
+### O que mudou
+- **Estado «à espera de decisão»** (migração `041`: `awaiting_decision_at` e os dois carimbos de aviso). Um trabalho novo, minuto a minuto (`TournamentDecisionService`), marca os torneios com inscrições fechadas, abaixo do mínimo de equipas confirmadas, sem reservas a meio do pagamento, não suspensos e não de demonstração. As equipas por fechar continuam a ser eliminadas como já era. O gestor recebe email; o painel mostra o estado «À espera de decisão do gestor» e o prazo. Esses torneios não arrancam (o trabalho do ciclo de vida ignora-os).
+- **Avisos** ao gestor ao 3.º e ao 6.º dia (uma vez cada).
+- **7 dias sem decisão:** o torneio é cancelado automaticamente (ator «sistema»), os reembolsos de quem pagou ficam registados em `refunds_due` (sem pedido associado), as equipas são avisadas (`tournament_cancelled`) e um pedido de cancelamento ainda pendente é fechado.
+- **Gestor — prolongar inscrições:** `POST /club-tournaments/{id}/extend-registration`. O novo fim tem de ser daqui a mais de 1 hora e até às 23:59 de 2 dias antes do início. O torneio volta a «inscrições abertas», quem já tinha equipa recebe aviso (push + centro de notificações). As equipas eliminadas não voltam, mas podem inscrever-se de novo.
+- **Gestor — pedir cancelamento com reembolso:** novo pedido `tournament_cancel_request` (só para torneios à espera de decisão **e com pagamentos**). 🟡 **O motor de pedidos só tem aprovação de UM admin.** Para respeitar «o gestor nunca cancela sozinho», decide **um admin COM reautenticação** (novo `ManagerNeedsReauth`). Não é literalmente «2 admins»; se quiseres aprovação por dois admins diferentes é uma extensão do motor, à parte. Sem pagamentos o gestor cancela diretamente (13c).
+- O cancelamento com reembolso passou para um helper partilhado (`TournamentRefunds`), usado pelo «reembolsar», pelo pedido do gestor e pelo cancelamento automático.
+
+### Testes
+Integração (+6): marcação e email (e o que não entra), avisos dia 3/6, cancelamento aos 7 dias, prolongar (validações, permissões, aviso), pedido do gestor com reautenticação e reembolsos, pedido recusado sem pagamentos. Web (+3). Esperado: integração 341 → **347**, web 74 → **77**.
+
+### Como testar à mão
+1. Cria um torneio com mínimo 2 e uma só equipa; deixa o prazo passar (ou muda `registration_closes_at` na BD). Em ≤1 min fica «À espera de decisão» e o gestor recebe email.
+2. Gestor → Prolongar inscrições: data inválida dá erro no campo; data válida reabre o torneio.
+3. Com pagamentos: «Pedir cancelamento com reembolso» → admin aprova (pede reautenticação) → torneio cancelado e reembolsos em `refunds_due`.
+4. Para ver o automático: `UPDATE tournaments SET awaiting_decision_at = now() - interval '7 days 1 minute' WHERE id = '…'`.
+
+### O que pode partir
+- Compilação do servidor (nada foi compilado aqui). Logs: `make up` / `make test-integration`.
+- Torneios antigos já fechados abaixo do mínimo ficam «à espera» na primeira volta do trabalho.
+- Fica por fazer (13d-2): pedido do gestor para mudar início/fim e confirmação dos líderes.
+
+---
+
+## 2026-11-27 — Passo 13c-6: retomar bloqueado com clube suspenso, filtro e opacidade no gestor, rascunhos do admin
+
+Estado: ⚠️ servidor por compilar/correr aqui; painel: tsc, lint e **74 testes web** ✔. A 13c-5 foi validada pelo Hugo (1 falha do teste de reembolso, corrigida: o pedido exige 2 admins ativos).
+
+### O que mudou
+- **Retomar com clube suspenso:** um torneio de um clube suspenso **não se retoma** (os admins não controlam os torneios de um clube suspenso). Vale ao criar o pedido e ao aprová-lo (um pedido aberto antes de o clube ser suspenso também falha). Só se aplica com o clube suspenso: reativado o clube, volta a ser possível retomar. **Reembolsar continua sempre possível.** No painel do admin o botão «Retomar torneio» fica desativado, com dica; a lista do admin traz `clubSuspended`.
+- **Gestor, Torneios publicados:** filtro como o do admin: estado (vários ao mesmo tempo, inclui «Suspensos»), **datas de realização** («de/até»: o torneio aparece se cruzar o intervalo) e nome; contador «X de Y» e «Limpar filtros». Torneios **cancelados e terminados aparecem esmaecidos** (também na página Torneios do admin).
+- **Admin, página de rascunhos:** mostra só rascunhos. A secção de torneios publicados (que trazia cancelados e terminados) deixou de aparecer ao admin; vê-os na página Torneios (com filtros).
+
+### Testes
+Integração: retomar recusado com clube suspenso (ao pedir e ao aprovar), reembolsar possível, retoma possível com o clube reativado, `clubSuspended` na lista. Web: retomar desativado com clube suspenso, esmaecimento, filtro do gestor (estado, datas, nome), admin sem lista de publicados. Esperado: integração 340 → **341**, web **74**.
+
+### Como testar à mão
+1. Suspende um clube com um torneio pago: «Retomar torneio» fica desativado; «Reembolsar torneio» continua ativo. Reativa o clube: já dá para retomar.
+2. Gestor → Torneios publicados: experimenta os filtros (estado, datas de realização, nome); os cancelados e terminados estão mais claros.
+3. Admin → Rascunhos: só aparecem rascunhos.
+
+### O que pode partir
+Compilação do servidor (`StaffRequestSuspensionActions.cs`, `StaffRequestService.cs`, `StaffRequestModels.cs`, `TournamentAdminEndpoints.cs`). **Log a colar:** `make test-integration` (os outros já passam).
+
+---
+
+## 2026-11-27 — Passo 13c-5: cancelar antes do 1.º pagamento; suspender e reembolsar só depois
+
+Estado: ⚠️ servidor por compilar/correr aqui (sem .NET); painel: tsc, lint e **70 testes web** ✔. A 13c-4 foi validada pelo Hugo (depois de uma correção de compilação).
+
+### Regra nova (decidida com o Hugo)
+- **Antes do 1.º pagamento** o torneio só se **cancela** (é como apagá-lo, sem reembolsos). O **admin** passa a poder cancelar **logo**, sem pedido, com motivo obrigatório (5–500 caracteres): `POST /api/v1/staff/tournaments/{id}/cancel`. O gestor já podia (13c-3). O torneio fica «Cancelado», sai das listas dos jogadores e quem tinha equipa recebe aviso push + na app com o motivo. Reservas por pagar voltam à formação.
+- **Depois do 1.º pagamento** já **não se cancela** (nem o gestor, nem o admin): só se **pede a suspensão** (pedido a 2 admins, ou pedido do gestor decidido por 1 admin) e, com o torneio suspenso, há duas saídas: **retomar** ou **«Reembolsar torneio»** (pedido a 2 admins; é o antigo «cancelar» do admin: cancela e regista os reembolsos devidos).
+- A regra vale **no servidor**: os pedidos `tournament_suspend`, `tournament_suspend_request` e `tournament_cancel` («reembolsar») validam o 1.º pagamento (`first_payment_at`) ao criar e ao executar; reembolsar exige torneio suspenso. Mensagens de erro claras (`invalid_target`). Cancelar do admin depois do 1.º pagamento → 409 `tournament_has_payments`.
+- **Suspensão de um clube:** os torneios do clube **sem pagamentos** deixam de ser suspensos: são **eliminados** (cancelados, sem reembolsos) e as equipas recebem «O torneio foi eliminado por motivo de suspensão do clube»; os que **já têm pagamentos** ficam suspensos como antes. Reativar o clube não os repõe. A auditoria do clube regista quantos foram suspensos e quantos cancelados.
+
+### Painel
+- Admin → Torneios: três botões por torneio ativo: **Suspender/Retomar** (Suspender só ativo com pagamentos), **Cancelar torneio** (só ativo sem pagamentos; pede motivo e confirmação) e **Reembolsar torneio** (só ativo com o torneio suspenso). Botões desativados têm uma dica a explicar porquê. A lista do admin traz `hasPayments`.
+- Gestor: «Pedir suspensão» só aparece com pagamentos; sem pagamentos só há «Cancelar torneio».
+
+### Testes
+Integração: cancelar do admin (motivo, permissões, aviso, sem reembolsos, já cancelado, depois do 1.º pagamento recusado), suspender só depois do 1.º pagamento + `hasPayments` na lista, cascata do clube (suspende os pagos, cancela os não pagos, aviso e auditoria), pedido do gestor recusado antes do 1.º pagamento; testes de suspensão/reembolso existentes ajustados (torneio com 1.º pagamento; reembolsar passa por suspender). Web: 3 testes novos/ajustados. Esperado: integração 338 → **340**, web **70**.
+
+### Como testar à mão
+1. Torneio publicado sem pagamentos: no painel do admin só «Cancelar torneio» está ativo; cancelar com motivo → a equipa recebe o aviso e o torneio desaparece da app.
+2. Fazer um pagamento (make pay-sim): «Cancelar» fica desativado (e no gestor desaparece); «Suspender» fica ativo.
+3. Suspender (2 admins) → «Reembolsar torneio» fica ativo; retomar também.
+4. Suspender um clube com um torneio pago e outro sem pagamentos: o pago fica suspenso, o outro é cancelado com o aviso «eliminado por motivo de suspensão do clube».
+
+### O que pode partir
+Compilação do servidor (`TournamentCancelling.cs` novo, `StaffRequestSuspensionActions.cs`, `StaffRequestService.cs`, `StaffRequestModels.cs`, `TournamentAdminEndpoints.cs`, `StaffEndpoints.cs`); testes de suspensão antigos. **Log a colar:** `make test`, `make test-integration`, `make web-test`.
+
+---
+
+## 2026-11-27 — Passo 13c-4: fecho das inscrições até à meia-noite de 2 dias antes, «Reembolsar torneio», vários locais
+
+Estado: ⚠️ servidor e Flutter por compilar/correr (sem .NET/Flutter aqui); painel: tsc, lint e **69 testes web** ✔. Passo 13c-3 validado pelo Hugo (335 integração, 67 web, flutter 168 + analyze limpo).
+
+### O que mudou
+- **Nova regra do fecho das inscrições (substitui a das 2 horas):** o fecho é, no máximo, à **meia-noite (hora de Lisboa) do fim do dia de 2 dias antes** do início (início a 11/11 → fecho até às 23:59 de 09/11). O admin fica com pelo menos 1 dia para planear horas, datas e locais dos jogos. A mensagem de erro diz a data-limite. O gestor deixou de ter o campo «Hora de início» (painel, API, auditoria e avisos). **Migração 039** apaga a coluna `starts_at_time` (a 038 mantém-se no histórico).
+- **«Reembolsar torneio» (admin):** o botão «Cancelar torneio» do painel do admin passou a «Reembolsar torneio» e só está **ativo com torneios suspensos** (desativado, com dica, nos outros). Por agora faz o mesmo que o cancelar (pedido `tournament_cancel`, cancela o torneio e regista os reembolsos devidos); mais tarde tratará dos reembolsos e eliminará o torneio. Só o nome mudou; o botão «Cancelar torneio» do **gestor** (antes do 1.º pagamento) mantém-se. 🟡 A regra «só suspensos» está só no painel; o servidor continua a aceitar o pedido noutros estados (para não partir os testes existentes) — diz-me se queres que o servidor a imponha também.
+- **Vários locais:** o torneio continua com um local principal (dá nome, morada, distrito e concelho) e passa a poder ter até 10 **outros locais** do mesmo clube (migração 040, tabela `tournament_extra_venues`). O painel tem «Outros locais (opcional)» com caixas de seleção. Locais de outro clube, arquivados ou repetidos são recusados/limpos; publicar volta a verificar que todos estão ativos; o gestor não arquiva um local usado como extra por um torneio publicado; editar os outros locais de um torneio publicado conta como «local» (bloqueável nas Definições, avisa os jogadores). A app mostra «Outros locais» no detalhe do torneio.
+
+### Testes (não corridos por mim, exceto web)
+Integração: vários locais (ordem, repetidos, outro clube, arquivado, máximo, limpar), editar locais de torneio publicado (aviso, sem alteração, arquivo recusado), detalhe público com `otherVenues`; teste do limite de fecho ajustado. Unitários: limite de fecho, edição por data de início, bloqueio «location» inclui `extraVenueIds`. Web: reembolsar só com suspenso (2 testes), caixas de outros locais. Flutter: `otherVenues` no modelo. Contagem esperada: integração 335 → **338** (+3 novos: vários locais, editar locais, detalhe público); web **69**.
+
+### Como testar à mão
+1. Painel (gestor), criar/editar torneio: o campo «Hora de início» já não existe; tentar fechar as inscrições na véspera do início → erro com a data-limite; 23:59 de 2 dias antes → passa.
+2. «Outros locais»: marcar 2 locais, guardar, reabrir; na app o detalhe mostra «Outros locais».
+3. Painel (admin) → Torneios: «Reembolsar torneio» desativado num torneio normal; suspender (pedido + aprovação) → fica ativo → pedido de reembolso.
+
+### O que pode partir
+Compilação do servidor (`TournamentDraftEndpoints.cs`, `TournamentEdit.cs`, `TournamentPublishing.cs`, `VenueEndpoints.cs`, `TournamentStore.cs`); migrações 039/040; contagens de testes.
+**Log a colar:** `make test`, `make test-integration`, `make web-test`, `flutter analyze` e `flutter test`.
+
+---
+
+## 2026-11-27 — Passo 13c-3: datas livres até ao 1.º pagamento, hora de início, «Cancelar torneio»
+
+Estado: ⚠️ servidor e Flutter por compilar/correr (sem .NET/Flutter aqui); painel: tsc, lint e **67 testes web** ✔. Passo 13c-2b validado pelo Hugo (332/332 integração).
+
+### O que mudou
+- **Datas (decisão do Hugo):** até ao 1.º pagamento o gestor altera tudo, incluindo início e fim do torneio. Depois do 1.º pagamento, início, hora e fim só por pedido ao admin (a fazer na 13d; até lá ficam bloqueados) e o fim das inscrições só se adia.
+- **Hora de início (migração 038, `starts_at_time`, existentes às 09:00):** campo novo «Hora de início» (hora de Lisboa). **Regra nova:** as inscrições podem fechar, no máximo, **2 horas antes do início** (ex.: início 11/11 às 14:00 → fecho até às 12:00). A mensagem de erro diz o limite exato. Um fecho que não se mexe não se revalida (corrige também editar torneios com as inscrições já fechadas).
+- **Avisos:** quem está numa equipa, **mesmo sem ter pago**, recebe push + aviso na app quando muda algo que afeta a participação; mudar a hora conta como «datas do torneio». (A lista dos avisos é a da 13c-2: datas, preço, local, regras, idade/género.)
+- **Cancelar torneio:** `POST /club-tournaments/{id}/cancel` (só o gestor do clube; motivo 5–500 caracteres). Só com inscrições abertas/fechadas, sem suspensão e **sem 1.º pagamento** (senão 409 `tournament_has_payments`; o botão desaparece). Fica «cancelado» (fora das listas dos jogadores; mantém-se no painel e na auditoria `tournament.cancelled` com o motivo), as reservas por pagar voltam à formação, e quem criou ou entrou numa equipa recebe push + aviso na app com o motivo (tipo novo `tournament_removed`, sem email, sem reembolsos porque ninguém pagou).
+- **Painel:** botão «Cancelar torneio» junto de «Editar» e «Pedir suspensão» (motivo + confirmação); campos do formulário de edição conforme as regras acima.
+
+### Testes novos (não corridos por mim)
+Integração: datas livres + limite das 2 horas + push a quem não pagou, cancelar, cancelar depois do 1.º pagamento. Unitários: limite do fecho, hora de início, edição, tipos de aviso. Web: +1 e ajustes. Flutter: o aviso novo é reconhecido.
+
+### Como testar à mão
+1. Painel (gestor): publicar um torneio, criar equipa na app (sem pagar), «Editar» → mudar a hora e o início → o jogador recebe push/aviso; tentar fechar as inscrições a menos de 2 horas do início → erro com o limite.
+2. «Cancelar torneio» → escrever o motivo → confirmar → o torneio some da app, os membros recebem o aviso.
+3. `make pay-sim` (1.º pagamento) → o botão «Cancelar torneio» e os campos de data desaparecem/ficam desativados.
+
+### O que pode partir
+Compilação do servidor (ficheiros alterados: `TournamentEdit.cs`, `TournamentDraftEndpoints.cs`, `TournamentRules.cs`); fuso de Lisboa (se o servidor não tiver base de fusos usa UTC); contagens de testes.
+**Log a colar:** `make test`, `make test-integration`, `make web-test`, `flutter analyze` e `flutter test`.
+
+### Fica para a 13d
+Pedido ao admin para mudar início/fim depois do 1.º pagamento; fluxo do prazo sem o mínimo de equipas (prolongar ou cancelar com reembolso; automático aos 7 dias).
+
+---
+
+## 2026-11-27 — Passo 13c-2b: mínimo de equipas (obrigatório) e máximo opcional
+
+Estado: ⚠️ servidor e Flutter por compilar/correr (sem .NET/Flutter aqui); painel: tsc, lint e **66 testes web** ✔. Passo 13c-2a validado pelo Hugo (331 integração, 388 unitários).
+
+### O que mudou
+- **Migração 037:** `min_teams` (obrigatório, ≥ 2; torneios existentes ficam com 2), `max_teams` passa a aceitar NULL (= sem limite) e `max_teams >= min_teams`.
+- **Rascunho/edição:** «Mínimo de equipas» obrigatório (2–128); «Máximo de equipas (opcional)», vazio = sem limite; máximo < mínimo é recusado. Na edição de um torneio publicado, o máximo não desce abaixo das vagas já ocupadas (como antes) e as duas definições continuam sob o bloqueio «Mínimo de equipas» das Definições após o 1.º pagamento.
+- **Sem limite:** o torneio nunca aparece «lotado», não há fila e as equipas fechadas passam todas a vaga. Internamente o SQL lê `COALESCE(max_teams, 2147483647)`; para as apps vai `maxTeams: 0` (= sem limite) e `minTeams`; o painel recebe `maxTeams: null` e `freeSlots: null`.
+- **Painel:** campos novos no formulário, resumo «N a ∞ equipas», lista de publicados «(mínimo N, máximo M ou sem limite)».
+- **App:** o detalhe mostra «Mínimo para o torneio avançar» e, sem limite, «não há limite de equipas» e «9 equipas confirmadas» (sem «x/0»).
+- **Ferramenta de testes:** `team-sim` `a_full` respeita o mínimo; `fill` num torneio sem máximo enche até ao mínimo.
+
+### Testes novos (não corridos por mim)
+Integração: validação do mínimo/máximo, torneio sem máximo nunca lotado (+1 ficheiro `AuthorizationHttpTests`). Unitários: edição (min/max) e `PublicMax`. Web: +1. Flutter: +1.
+
+### Como testar à mão
+1. Painel (gestor): novo rascunho com mínimo 6 e máximo vazio → guardar → ver «6 a ∞ equipas»; mínimo 6 com máximo 4 → erro no campo.
+2. `make team-sim` com `fill` no torneio: enche até ao mínimo; na app o torneio mostra «N equipas confirmadas» sem «/máximo».
+3. Publicar e editar: alterar o mínimo antes de haver pagamentos; depois de um pagamento ficam desativados (Definições).
+
+### O que pode partir
+Compilação do servidor (`DraftRequest` ganhou `MinTeams` no fim); contagens de testes; qualquer SQL novo que leia `max_teams` sem `COALESCE`.
+**Log a colar:** `make test`, `make test-integration`, `make web-test`, `flutter analyze` e `flutter test`.
+
+### Fica para a 13d
+O que acontece no fim do prazo se o mínimo de equipas não for atingido (prolongar ou cancelar com reembolso; cancelamento automático aos 7 dias com avisos nos dias 3 e 6), e o pedido ao admin para mudar as datas do torneio.
+
+---
+
+## 2026-11-26 — Correção da 13c-2a: pedido de suspensão do gestor, datas bloqueadas, 4 testes
+
+Resultado do Hugo: integração 328/331, unitários 387/388; o pedido de suspensão não funcionava à mão. Estado: ⚠️ correções do servidor por compilar (painel: tsc, lint e 65 testes web ✔).
+- **Causa do pedido de suspensão:** `POST /requests` exigia papel de admin, por isso o gestor recebia 403. Passa a aceitar admin e gestor (árbitros não); o serviço continua a conferir que cada tipo só é aberto pelo papel certo.
+- **Datas (pedido do Hugo):** num torneio publicado o gestor **já não altera o início e o fim do torneio** (só por pedido ao admin, a fazer mais tarde) e o **fim das inscrições só se pode adiar** (erro 400 por campo). O painel desativa os dois campos. Nota: isto substitui a ideia da 13d de o gestor mudar as datas livremente; o pedido ao admin para mudar as datas fica por fazer.
+- **Testes corrigidos (erros dos testes, não do código):** auditoria usa as colunas `before_data`/`after_data`; o teste do local em uso conta as auditorias de arquivo antes e depois; o teste unitário dos nomes das modalidades aceita «futsal» (o nome é igual).
+- Como testar à mão: como gestor, «Pedir suspensão» num torneio publicado → o admin vê o pedido em Pedidos e aprova sem reautenticar; em «Editar», início/fim do torneio aparecem desativados.
+
+---
+
+## 2026-11-26 — Passo 13c-2a: editar torneio publicado, mínimos por modalidade, capa na app, suspensão pedida pelo gestor
+
+Estado: ⚠️ servidor e Flutter **não compilados nem executados** por mim (sem .NET/Flutter); painel: tsc, lint e **65 testes web** passam.
+
+### O que mudou
+- **Editar um torneio publicado** (gestor): `GET/PUT /club-tournaments/{id}`. Só com inscrições abertas/fechadas e sem suspensão. Até ao 1.º pagamento edita-se tudo; depois ficam bloqueados os campos das Definições (`locked_fields`) → 409 `tournament_field_locked` com erro por campo. A abertura das inscrições não muda depois de abrirem. Coerência com as equipas já inscritas (409 `tournament_has_teams`): modalidade/género/idade não mudam com equipas; preço não muda se alguma equipa já fechou; máximo de equipas ≥ vagas ocupadas; jogadores máx./mín. compatíveis com as equipas. Sem alterações → 200 com `changed: []`. Auditoria `tournament.updated` (antes/depois só do que mudou).
+- **Avisos:** só aos jogadores com equipa e só se a alteração afeta a participação (datas, preço, local, regras, idade/género); **um aviso por edição** (push + na app, sem email). Tipo novo `tournament_changed`.
+- **Mínimo de jogadores por modalidade:** F11 11, F9 9, F7 7, futsal 5 (validação no servidor e no painel; o campo sobe sozinho ao mudar de modalidade).
+- **Etiqueta «Inscrições em breve»** (com «Abrem a …») na app e no painel enquanto as inscrições não abriram.
+- **Locais:** o gestor não arquiva um local usado por torneio publicado (não terminado/cancelado): 409 `venue_in_use`; o admin continua a poder. A publicação lê o local com `FOR SHARE` para não correr contra o arquivo.
+- **Pedido de suspensão do gestor:** tipo `tournament_suspend_request` (1 admin, sem reautenticação, só torneios do próprio clube); executa a mesma suspensão (reservas por pagar libertadas, aviso aos jogadores). Botão «Pedir suspensão» no painel do gestor. Retomar continua a ser pedido entre admins.
+- **Capa na app:** `GET /tournaments/{id}/cover?size=thumb` (qualquer utilizador com sessão, só publicados), `hasCover` no resumo; cartão (miniatura) e detalhe (imagem grande) na app.
+
+### Testes novos (não corridos por mim)
+- Integração: mínimos por modalidade, local em uso, 5 de edição, capa (401/404/`hasCover`), pedido de suspensão do gestor. Unitários: regras de mínimos, regras de edição, lista de push. Web: +8. Flutter: +2.
+
+### Como testar à mão
+1. Painel (gestor): publicar torneio → «Editar» → mudar preço → ver aviso «jogadores avisados»; depois de um pagamento (`make pay-sim`) os campos bloqueados ficam desativados.
+2. App: o jogador com equipa recebe a notificação «Torneio alterado».
+3. Painel: «Pedir suspensão» → admin aprova em Pedidos sem reautenticar → torneio suspenso.
+4. Capa: carregar imagem no rascunho, publicar → aparece no cartão e no detalhe na app.
+
+### O que pode partir
+Compilação do servidor (ficheiros novos `TournamentEdit.cs`, endpoint da capa); contagens de testes; a imagem da app usa o token em memória (se expirar, a imagem some até ao próximo refresco).
+**Log a colar:** `make test`, `make test-integration`, `make web-test`, `flutter analyze` e `flutter test`.
+
+### Fica para a 13c-2b / 13d
+`min_teams` (obrigatório ≥ 2) e `max_teams` opcional (migração 037); fluxo do prazo (prolongar ou cancelar com reembolso, auto-cancelamento aos 7 dias). A capa de um torneio já publicado ainda não se altera (só em rascunho).
+
+---
+
+## 2026-11-26 — Ferramenta de testes: jogadores e equipas falsas (`team-sim fill` / `fill-all`)
+
+Só para testes (SQL em `backend/seed/dev_team_sim.sql`, nada na app nem na API). Resolve a falta de contas para completar equipas.
+- `make team-sim ACTION=fill TEAM="Nome" [TO=max]`: junta jogadores falsos (género e idade compatíveis com o torneio) à equipa até ao mínimo (ou máximo) e marca todos como preparados; o líder só tem de fechar na app.
+- `make team-sim ACTION=fill-all TORNEIO="parte do nome" [ESTADO=formacao|fila|a_pagar|confirmada]`: cria as equipas que faltam até ao máximo, completas e com líder falso. Equipas normais (não demo). Respeita as vagas: sem vaga, `a_pagar`/`confirmada` passam a `fila`.
+- Os jogadores falsos têm email `sim.xxxxxxxx@gamehall.sim` e `is_demo`; `make seed-remove` (e `make seed`) apagam-nos e às equipas com líder falso. Num `fill` a uma equipa tua, só os jogadores falsos saem.
+- `Makefile` e `scripts/dev.ps1` passam `ESTADO` e `TO`.
+- Não verificado: SQL escrito sem acesso a PostgreSQL.
+
+## 2026-11-25 — Correção da 13c-1: construtor do TeamService nos testes
+
+`DbTest.Teams()` (`tests/GameHall.Api.IntegrationTests/Infrastructure.cs`) não passava o novo `IPaymentProvider`, o que impedia compilar os testes de integração. Passa agora `new FakePaymentProvider()`. Resultados do Hugo antes da correção: unit 373 ✔, web 57 ✔, flutter analyze/test ✔ (165).
+
+## 2026-11-25 — Passo 13c-1: publicar torneios, equipas inscritas e primeiro pagamento
+
+Estado: ⚠️ servidor **não compilado nem executado** por mim (sem .NET); painel: tsc, lint e 57 testes web passam. A 13b-4 ficou validada (317/317, `make test` 364/364 depois da correção).
+
+### Divisão da 13c
+A 13c foi dividida: **13c-1** (esta) e **13c-2** (editar um torneio já publicado respeitando os campos bloqueados, avisos às equipas antes do 1.º pagamento).
+
+### O que mudou
+- **Migração 036:** `tournaments.published_at` e `first_payment_at`. O 1.º pagamento é registado por um **gatilho** em `team_members.paid_at` (vale para a app, para o `make pay-sim` e para um futuro fornecedor); **nunca volta a null** (reembolso ou reserva expirada não desbloqueia).
+- **Publicar:** `POST /tournament-drafts/{id}/publish` (gestor). Verifica no momento: clube ativo, fim das inscrições no futuro, local ainda ativo. O **1.º torneio do clube** abre um pedido `tournament_publish` (1 admin, sem reautenticação, 24 h, email ao gestor); os seguintes publicam-se logo. Auditoria `tournament.published` (com o clube). A aprovação volta a validar tudo e, se o rascunho ficou velho, o pedido cancela-se.
+- **Inscrições abrem a:** depois de publicado o torneio é visível na app, mas ninguém se inscreve antes de `registration_opens_at` (estado efetivo interno «registration_not_open»; o jogador vê «As inscrições não estão abertas»). A app mostra «Inscrições abrem a …» no detalhe.
+- **Equipas inscritas (painel):** nova secção «Torneios publicados» (`GET /club-tournaments`, `GET /club-tournaments/{id}/teams`): equipa, líder, jogadores, pagos, estado, vagas livres, aviso «já há pagamentos». O admin vê todas.
+- **Pagamentos:** `IPaymentProvider` + `FakePaymentProvider` (aceita sempre); o `PayAsync` passa por ele. **Desvio ao que combinámos:** o `make pay-sim` continua a ser SQL, mas como o registo do 1.º pagamento é um gatilho na base de dados, os bloqueios valem igualmente.
+- **Outros:** o alvo «torneio» dos pedidos passa a ter o clube (auditoria por clube); a capa também se vê nos torneios publicados; seed `demo_tournaments.sql` marca os torneios demo como publicados.
+- **Não incluído (13c-2):** editar torneios publicados e os campos bloqueados em si (a `lockedFields` das Definições ainda só se guarda); avisar as equipas ao editar antes do 1.º pagamento.
+- **Testes:** +5 servidor (publicar com aprovação/direto, recusas, aprovação velha, equipas inscritas, 1.º pagamento), +4 unitários (estado efetivo e fornecedor falso; +1 teste Dart), +3 web.
+
+### Como testar à mão
+1. Gestor → Torneios: num rascunho carrega em «Publicar». No 1.º torneio do clube aparece «Pedido enviado»; como admin, Pedidos → aprovar. O torneio passa a «Torneios publicados».
+2. Cria outro rascunho e publica: é direto.
+3. Na app, o torneio publicado com abertura futura mostra «Inscrições abrem a …» e não deixa criar equipa.
+4. `make pay-sim` de uma equipa: «Torneios publicados» passa a mostrar «Já há pagamentos».
+
+### O que pode partir
+O `PayAsync` agora recebe o fornecedor por injeção (se algum teste construir o `TeamService` à mão, falha ao compilar). Clubes sem nenhum torneio publicado têm de aprovar o 1.º (o clube demo está coberto pela migração e pelo seed).
+
+### Log a colar
+`make test-integration` (esperado 322), `make test` (unitários), `make web-test` (57) e `flutter analyze` + `flutter test`.
+
+---
+
+## 2026-11-25 — Passo 13b-4: imagem de capa do torneio
+
+Estado: servidor 317/317 e web 54 (corridos por ti); `make test` deu 1 falha (363/364): o processador **ampliava** imagens pequenas (ResizeMode.Max também amplia). Corrigido: só reduz. A 13b-3 ficou validada (314/314, 53 web).
+
+### Decidido contigo
+1 capa por torneio, opcional, JPG/PNG/WebP até 5 MB; ficheiros num volume do servidor atrás de uma interface (trocável por S3/Blob); só painel e API (a app mostra a capa depois da publicação, 13c).
+
+### O que mudou
+- **Migração 035:** `tournaments.cover_key` (a chave muda a cada envio: serve de versão da cache).
+- **Servidor:** `Modules/Images` (`IImageStorage` + `LocalImageStorage`; `CoverImageProcessor`). Valida **pelo conteúdo** (não pelo Content-Type), recusa GIF/outros e imagens com mais de 8000 px de lado, roda pela orientação, **remove metadados (EXIF/GPS)**, recodifica para WebP (máx. 1600 px) e gera miniatura (480 px). Nova dependência `SixLabors.ImageSharp 3.1.*`.
+- **Rotas (só rascunhos):** `PUT /tournament-drafts/{id}/cover` (corpo = bytes da imagem; gestor), `DELETE` (gestor), `GET ...?size=thumb` (gestor do clube e admin). Erros: 400 `image_invalid`, 413 `image_too_large`, 404 sem imagem. Auditoria `tournament.draft_cover_set` / `tournament.draft_cover_removed` (com clube). Apagar o rascunho apaga os ficheiros; trocar apaga os antigos.
+- **Docker:** volume `images` montado em `/data/images` (`Storage__ImagesPath`); o `Dockerfile` cria a pasta para o utilizador sem privilégios.
+- **Painel:** em cada rascunho, miniatura, «Imagem de capa (opcional)» / «Trocar», «Remover imagem»; valida tipo e tamanho antes de enviar. O admin só vê.
+- **Testes:** +3 servidor (enviar/trocar/remover/ver, recusas, apagar rascunho), +4 unitários (processador), +1 web.
+
+### Como testar à mão
+1. `make up` (o volume `images` é novo). Gestor → Torneios → num rascunho, escolhe uma imagem: aparece a miniatura. Troca por outra, remove.
+2. Tenta um PDF, um GIF e uma foto com mais de 5 MB: erro claro, nada é gravado.
+3. Admin → Rascunhos: vê a miniatura mas não tem botões.
+4. Apaga o rascunho: `docker compose exec api ls /data/images` deixa de listar os ficheiros dele.
+
+### O que pode partir
+O `dotnet restore` tem de descarregar o ImageSharp (versão flutuante 3.1.*). Se o volume for criado com outro dono, o envio dá erro 500: avisa-me e vejo o log da API.
+
+### Log a colar
+`make test-integration` (esperado 317), `make test` (**unitários, ainda não os correste desde a 13b-3: inclui os de freguesias e os da imagem**) e `make web-test` (54).
+
+---
+
+## 2026-11-25 — Passo 13b-3 (correção): freguesias preenchidas
+
+Estado: 13b-3 validada por ti (314/314, 53 web, auditoria boa). Faltava só a lista de freguesias.
+
+- `freguesias.json` preenchido com o teu ficheiro: 18 distritos, 278 concelhos, 3049 freguesias (formato distrito → concelho → lista). Confirmei que todos os distritos e concelhos coincidem com `PortugalGeo`.
+- Única diferença: «Castanheira de Pera» passou a «Castanheira de Pêra» em `PortugalGeo.cs` (grafia oficial do teu ficheiro).
+- A freguesia passa a ser lista fechada em todos os concelhos (o texto livre só aparece se a lista não carregar).
+- Novo teste unitário: todos os concelhos têm freguesias no ficheiro (esperado +1: 315 não muda no integrado; unitários +1).
+- Como testar: Admin → Novo clube → Distrito → Concelho → a Freguesia é uma lista.
+- Pode partir: nada de relevante; clubes novos só aceitam freguesias do ficheiro.
+
+---
+
+## 2026-11-25 — Passo 13b-3: auditoria por clube e listas geográficas
+
+Estado: ⚠️ servidor **não compilado nem executado** por mim (sem .NET); painel: tsc, lint e 53 testes web passam. A 13b-2 ficou fechada (312/312, 51 web, flutter 164).
+
+### Causa do ponto 9
+O atalho «Ver auditoria» do clube filtrava por alvo (o próprio clube), por isso não mostrava locais nem rascunhos (que têm outro alvo). Além disso, linhas antigas podem ter `club_id` vazio e **não são corrigíveis** (a auditoria é só de acrescentar).
+
+### O que mudou
+- **Auditoria:** `StaffAudit.AppendAsync` deduz o clube do alvo (clube, torneio, local, utilizador, convite, pedido) quando a ação não o indica; `GET /audit` e `/audit/export` aceitam `clubId`; «Ver auditoria» no clube abre `/auditoria?clubId=…` com aviso e botão «Ver todos os clubes».
+- **Criar clube:** distrito → concelho → freguesia em listas (se as listas não carregarem, texto livre). O servidor valida distrito e concelho (grafia oficial gravada) e, se o concelho tiver lista de freguesias, a freguesia também. Novo `GET /api/v1/staff/geo/parishes`.
+- **Freguesias:** `Modules/Geo/freguesias.json` (embutido) está **vazio**: não consegui descarregar a CAOP daqui. Formato: `{ "Braga": { "Guimarães": ["Azurém", "..."] } }`. Enviado o ficheiro, é só preencher.
+- **Testes:** +1 servidor (auditoria do clube: local e rascunho criado/editado/apagado, sem misturar clubes), +1 servidor (distrito/concelho válidos), +4 unitários (freguesias), +2 web.
+
+### Como testar à mão
+1. Gestor cria um local e um rascunho, edita e apaga; admin → Clubes → «Ver auditoria» deve mostrar `venue.created`, `tournament.draft_*`.
+2. Admin → Novo clube: escolhe distrito, concelho; a freguesia é texto até haver lista.
+
+### O que pode partir
+Qualquer teste/cliente que crie clubes com distrito ou concelho fora da lista oficial passa a receber 400.
+
+### Log a colar
+`make test-integration` (esperado 312 + 2 = 314 no integrado; mais 4 nos unitários) e `make web-test` (53).
+
+---
+
+## 2026-11-25 — Passo 13b-2: formatos, desempates, datas e limite de torneios
+
+Estado: ⚠️ servidor **não compilado nem executado** por mim (sem .NET); painel: tsc, lint e 51 testes web passam. A 13b ficou fechada (308/308, 49 web). Os pontos 7 (freguesias ao criar clube) e 9 (auditoria por clube) ficam para a **13b-3**.
+
+### Decidido contigo
+- «Eliminatória dupla» **não** é «Liga + eliminatórias» (dupla eliminação = só sai à segunda derrota, fora da versão 1). A lista passa a: Eliminatória simples, Grupos + eliminatória, Liga, **Liga + eliminatórias**.
+- Limite de 3 torneios em simultâneo por clube: conta **rascunhos e torneios não terminados nem cancelados**; é uma **definição global** (predefinido 3, entre 1 e 50) que o admin altera nas Definições por pedido de dois admins.
+
+### O que mudou
+- **Migração 034:** troca a regra dos formatos (`double_elimination` sai, `league_knockout` entra; o torneio demo que usava dupla passa a eliminatória simples), impede jogo do 3.º lugar na liga (e corrige dados existentes) e cria a definição `max_tournaments_per_club = 3`.
+- **Rascunhos:** na liga não há 3.º lugar (erro `hasThirdPlace`); desempates = lista **ordenada** e não vazia, sem repetidos (a ordem enviada é a que fica); a abertura e o fecho das inscrições têm de ser **depois do momento atual**; limite de torneios do clube → 409 `tournament_limit_reached`.
+- **Definições:** novo campo «Máximo de torneios em simultâneo por clube» (também no ecrã Pedidos e na auditoria `settings.changed`).
+- **Painel (Torneios do gestor):** o 3.º lugar fica desativado quando o formato é Liga; desempates como lista ordenada (adicionar, subir, descer, remover); «Mínimo/Máximo de jogadores **por equipa**».
+- **App (Flutter):** etiqueta «Liga + eliminatórias» no lugar de «Dupla eliminação».
+- **Testes:** +3 no servidor em `TournamentDraftHttpTests` (formatos/ordem, limite, limite por clube), +1 em `PlatformSettingsHttpTests`, validações novas no teste de dados (as datas dos testes passam a ser relativas a hoje); +2 no painel.
+
+### Como testar à mão
+1. Gestor → Torneios → Novo rascunho: escolhe **Liga** (o 3.º lugar fica cinzento); escolhe **Liga + eliminatórias**. Confirma que «Eliminatória dupla» já não existe.
+2. Desempates: adiciona, sobe/desce, remove; guarda e reabre: a ordem mantém-se. Sem nenhum critério dá erro.
+3. Datas de inscrição no passado: erro junto ao campo.
+4. Cria 3 rascunhos; o 4.º dá o erro do limite. Apaga um e já deixa criar. Como admin, Definições → muda o limite para 5 (pedido, outro admin aprova) e confirma que deixa criar mais.
+
+### O que pode partir
+- Torneios com formato «dupla eliminação» (só o demo) passam a eliminatória simples.
+- O motor de jogos/classificação para «Liga + eliminatórias» ainda não existe (jogos só na fase 16): por agora só escolhe-se o formato.
+- O limite conta também rascunhos esquecidos: o gestor tem de os apagar ou o admin subir o limite.
+
+### Que log colar
+`make test-integration` (esperado 312 = 308 + 3 + 1) e `make web-test` (51). Se tiveres Flutter: `flutter analyze` e `flutter test`.
+
+---
+
+## 2026-11-24 — Passo 13b: rascunhos de torneio (gestor)
+
+Estado: ⚠️ servidor **não compilado nem executado** por mim (sem .NET); painel: tsc, lint e 49 testes web passam. A 13a-4 ficou fechada (301/301, 46 web).
+
+### Decidido contigo
+- Âmbito: rascunho + regras numeradas; a **imagem fica para um passo próprio**; **publicar fica para a 13c**.
+- A localidade (nome, morada, distrito, concelho) vem do **Local** escolhido.
+- Regras editadas como lista no painel e gravadas em `rules_text`; comissão copiada das Definições (só o admin a altera, na 13c); o gestor edita os rascunhos do seu clube e o admin só os lê.
+
+### O que mudou
+- **Migração 033:** `tournaments.commission_percent` e `created_by`.
+- **API (`TournamentDraftEndpoints.cs`):** `GET /api/v1/staff/tournament-drafts` (gestor: os do seu clube; admin: todos, `?clubId=`), `GET …/{id}`, `POST`, `PUT …/{id}`, `DELETE …/{id}` (só gestor). Só se mexe em estado `draft` (senão 409 `tournament_not_draft`); outro clube = 404; clube suspenso = só leitura. O local tem de ser ativo e do clube. Validações por campo (nome, modalidade, formato, género, desempates, idades 13–99, vagas 2–128, jogadores 1–40, preço 0–1000 €, fim ≥ início, inscrições a fechar até ao dia de início, abertura antes do fecho, regras até 50 de 3–500 caracteres). Auditoria `tournament.draft_created/updated/deleted`. Os rascunhos continuam escondidos dos jogadores e da lista de Torneios do admin.
+- **Painel:** menu **Torneios** do gestor (página de rascunhos com formulário completo e editor de regras: adicionar, subir, descer, remover); o admin vê «Ver rascunhos dos clubes» na página Torneios (só leitura, com o clube).
+- **Testes:** +7 no servidor (`TournamentDraftHttpTests`), +3 no painel.
+
+### Como testar à mão
+1. Como gestor (com pelo menos um local), menu **Torneios** → Novo rascunho: preenche tudo, adiciona 2–3 regras, troca a ordem e guarda. Edita-o, muda o local e confirma.
+2. Tenta datas inválidas (fim antes do início; inscrições a fechar depois do início): erros junto ao campo.
+3. Apaga um rascunho (pede confirmação). Como admin, **Torneios → Ver rascunhos dos clubes**: vês só leitura. Os rascunhos não aparecem na app dos jogadores nem na lista de Torneios do admin.
+4. Auditoria: `tournament.draft_created/updated/deleted`.
+
+### O que pode partir
+- Rascunhos antes da 13c não têm como ser publicados (por desenho).
+- Se o texto antigo de `rules_text` não estiver numerado, ao editar as regras ficam numeradas uma por linha.
+- Rascunho sem Locais ativos: o botão «Novo rascunho» fica desativado com um aviso.
+
+### Que log colar
+`make test-integration` (esperado 308 = 301 + 7) e `make web-test` (49).
+
+---
+
+## 2026-11-24 — Passo 13a-4: local arquivado pelo admin só volta por pedido do gestor
+
+Estado: ⚠️ servidor **não compilado nem executado** (não há .NET onde trabalho). ✅ painel: tsc, lint e 46 testes web passam. A 13a-3 ficou fechada (294/294, 43 web).
+
+### Decidido contigo
+- Só os locais **arquivados por um administrador** exigem pedido; o que o gestor arquivou ele recupera sozinho.
+- O gestor é avisado por **email** e no ecrã (local «arquivado pelo administrador», motivo, estado do pedido); também recebe email quando o pedido é aceite ou rejeitado.
+- **Um admin** decide, sem reautenticação, pelo motor de pedidos existente (aparece em «Pedidos», expira em 24 h, leva o motivo do gestor).
+
+### O que mudou
+- **Migração 032:** `venues.archived_by_role/archived_by/archive_reason`; `staff_requests.target_venue_id` (o CHECK de «um só alvo» e o índice de pedido aberto únicos passam a contar o local).
+- **Motor de pedidos:** novo tipo `venue_restore`. Primeiro pedido **aberto por um gestor** (`ManagerRequest` na ação): decide 1 admin, sem reautenticação; o gestor só pede para o seu clube (outro = 404); admin não o abre (403 `request_wrong_role`). Aprovar ou rejeitar envia email ao gestor.
+- **Locais (`VenueEndpoints.cs`):** arquivar pelo admin guarda quem/porquê e envia email aos gestores ativos do clube; `POST /api/v1/staff/venues/{id}/restore` do gestor num local arquivado pelo admin → 409 `venue_restore_needs_request`; novo `POST /api/v1/staff/venues/{id}/restore-request` (motivo); a lista do gestor traz sempre os arquivados pelo admin, com `archivedByAdmin`, `archiveReason` e `restoreRequest` (estado, nota; `expired` calculado). Se o nome já estiver ocupado ao aprovar, o pedido fecha sem efeito (`request_no_longer_valid`) e o local fica arquivado. Auditoria `venue.restored` com o admin como autor e o motivo do gestor.
+- **Painel:** nos Locais do gestor, botão **Pedir recuperação** (com motivo) em vez de Recuperar, motivo do admin e estado do pedido; em Pedidos, cartão «Recuperar um local arquivado».
+- **Testes:** +7 no servidor (`VenueHttpTests`), +3 no painel.
+
+### Como testar à mão
+1. Como gestor cria um local. Como admin, em Clubes → Locais, arquiva-o com motivo. O gestor recebe o email (ver o log da API / MailHog) e em Locais vê «arquivado pelo administrador» e o motivo; «Recuperar» foi substituído por «Pedir recuperação».
+2. Pede a recuperação com um motivo; o botão fica desativado. Como admin, em Pedidos aparece «Recuperar um local arquivado»: **Aprovar** (sem pedir MFA) e o local volta; o gestor recebe email. Repete e **Rejeita** com nota: o gestor vê a nota e pode pedir de novo.
+3. Em Auditoria: `venue.archived` (admin, com motivo) e `venue.restored` (admin, motivo do gestor).
+
+### O que pode partir
+- Locais arquivados antes desta migração ficam sem «quem arquivou»: contam como arquivados pelo gestor (recuperam-se sem pedido).
+- Se o gestor perder o email, continua a ver tudo no ecrã Locais.
+- Se um pedido expirar, o gestor tem de pedir de novo (não há aviso por email da expiração).
+
+### Que log colar
+`make test-integration` (esperado 301 = 294 + 7) e `make web-test` (46). Se falhar, o primeiro erro de cada teste.
+
+---
+
+## 2026-11-24 — Passo 13a-3: admin gere os locais + filtros em Clubes e Torneios
+
+Estado: ⚠️ servidor **não compilado nem executado** (não há .NET onde trabalho). ✅ painel: tsc, lint e 43 testes web passam. A 13a-2 ficou fechada (292/292).
+
+### Decidido contigo
+- O admin vê e edita os locais de qualquer clube, **com motivo obrigatório** (auditado; um admin chega, sem pedido de dois), antes da 13b.
+- Filtros cumulativos nas páginas Torneios e Clubes (estado, concelho, distrito…). Este era o filtro dos Torneios que estava só planeado desde a 12c.
+
+### O que mudou
+- **Servidor** (`VenueEndpoints.cs`): rotas do admin `POST /api/v1/staff/clubs/{clubId}/venues`, `PUT .../venues/{id}`, `POST .../venues/{id}/archive` e `/restore`; o motivo (3 a 1000 caracteres) é obrigatório (`400` com `errors.reason`); local de outro clube ou clube inexistente = 404; o gestor continua só com as rotas do seu clube (nas do admin dá 403). A auditoria `venue.*` guarda o motivo e o clube. A lista de torneios do admin passa a trazer distrito e concelho.
+- **Painel:** em Clubes cada cartão tem o atalho **Locais** (`/clubes/:id/locais`): a mesma página do gestor, com o campo **Motivo** obrigatório. **Filtros** (componente comum): botões ligáveis (vários ao mesmo tempo; nenhum = todos), distrito/concelho, pesquisa por texto sem acentos, contador «X de Y» e «Limpar filtros». Torneios: Estado (Inscrições abertas/fechadas, A decorrer, Terminado, Cancelado, **Suspensos**). Os estados somam-se (OU) e «Suspensos» apanha os suspensos de qualquer estado; os outros filtros restringem (E). Clubes: Estado (Ativos/Suspensos), Gestor (Com gestor / Convite pendente / Sem gestor nem convite), distrito, concelho, nome.
+- **Testes:** +2 no servidor (`VenueHttpTests`), +5 no painel (total 43).
+
+### Como testar à mão
+1. `make up`. Como admin, em **Clubes** abre **Locais** de um clube: cria um local (sem motivo o botão fica desativado), edita, arquiva e recupera. Em **Auditoria** aparecem `venue.*` com o motivo e o autor admin; o gestor desse clube vê as alterações.
+2. Em **Torneios**: liga «Inscrições abertas» e «Suspensos» ao mesmo tempo, depois escolhe um distrito e um concelho; o contador mostra «X de Y» e «Limpar filtros» repõe tudo. Em **Clubes**: experimenta Suspensos, «Sem gestor nem convite» e o distrito.
+
+### O que pode partir
+- Torneios antigos sem distrito/concelho (os seeds antigos) só aparecem se não filtrares por local.
+- Os filtros ficam no painel: se um dia houver milhares de torneios, passam para o servidor.
+
+### Que log colar
+`make test-integration` (esperado 294 = 292 + 2) e `make web-test` (43). Se falhar, o primeiro erro de cada teste.
+
+---
+
+## 2026-11-24 — Correção 13a-2: lista de distritos vazia no ecrã Locais
+
+Estado: ⚠️ servidor não compilado nem executado; painel: tsc, lint e 38 testes passam.
+
+- **Causa:** o ecrã Locais pedia os distritos a `/api/v1/geo/districts`, que exige o login de **jogador** (política por defeito do servidor). Com a sessão de staff dava 401 e a lista ficava vazia, e o erro era engolido. Os testes não viram isto porque simulam a resposta.
+- **Correção:** nova rota `GET /api/v1/staff/geo/districts` (mesma lista, com a sessão de staff); o painel usa-a e passa a **mostrar o erro** se a lista falhar. +1 teste no servidor (esperado 292).
+- **Testar:** `make test-integration` (292) e, no painel como gestor, **Locais → Novo local**: o distrito mostra os 18 distritos e o concelho os do distrito escolhido.
+
+---
+
+## 2026-11-24 — Passo 13a-2: locais de jogo e menu do gestor
+
+Estado: ⚠️ servidor **não compilado nem executado** (não há .NET onde trabalho). ✅ painel: tsc, lint e 38 testes web passam. A 13a-1 ficou fechada (286/286).
+
+### Decidido
+- Locais por clube, com API do gestor e ecrã simples; menu próprio do gestor (Início, Locais, Segurança). Detalhes que escolhi (diz se queres mudar): campos nome, morada, distrito/concelho (validados pela lista oficial), latitude/longitude opcionais (juntas ou nenhuma); nomes únicos por clube sem distinguir maiúsculas; **não há apagar**, só arquivar/recuperar; o admin só lê (`?clubId=`); o árbitro não vê; clube suspenso ⇒ gestor só lê.
+
+### O que mudou
+- **Migração 031:** tabela `venues` (FK `RESTRICT`, índice único do nome por clube entre os ativos, coordenadas validadas) e `tournaments.default_venue_id` (ainda sem uso: a 13b escolhe-o ao criar torneios).
+- **Servidor** (`Modules/Staff/VenueEndpoints.cs`): `GET /api/v1/staff/venues` (`?includeArchived=true`; admin com `?clubId=`), `POST /venues`, `PUT /venues/{id}`, `POST /venues/{id}/archive`, `POST /venues/{id}/restore`. Auditoria: `venue.created`, `venue.updated`, `venue.archived`, `venue.restored`. Locais de outro clube dão 404.
+- **Painel:** página **Locais** (só gestor; lista, criar, editar, arquivar/recuperar, «mostrar arquivados»; concelho depende do distrito) e item «Locais» no menu do gestor.
+- **Testes:** 5 novos no servidor (`VenueHttpTests`), 4 novos no painel (total 38).
+
+### Como testar à mão
+1. `make up`. Cria um clube com gestor (como admin, em Clubes), aceita o convite e entra como gestor: o menu mostra **Início · Locais · Segurança**.
+2. Em **Locais**: cria um local (escolhe distrito e depois concelho), edita-o, arquiva-o (some da lista), marca «Mostrar arquivados» e recupera-o. Tenta o mesmo nome duas vezes (recusa).
+3. Como admin, suspende esse clube (2 admins): o gestor continua a ver os locais mas os botões ficam desativados. Em **Auditoria** aparecem os `venue.*`.
+
+### O que pode partir
+- A migração 031 só acrescenta (tabela nova e uma coluna); nada existente muda.
+- O filtro geral de «clube suspenso» tem de bloquear mesmo estas escritas novas (há teste).
+
+### Que log colar
+`make test-integration` (esperado 291 = 286 + 5) e `make web-test` (38). Se falhar, o primeiro erro de cada teste.
+
+---
+
+## 2026-11-23 — Passo 13a-1: torneios ligados a clubes e cascata da suspensão
+
+Estado: ⚠️ escrito, **não compilado nem executado** (não há .NET onde trabalho). A 12d-2 ficou fechada com 284/284.
+
+### Decidido contigo
+- Os torneios atuais e de demonstração ficam no clube **«GameHall (demo)»**, criado pela migração. `club_id` passa a obrigatório.
+- A cascata «clube suspenso ⇒ torneios suspensos» entra já. Locais de jogo e menu do gestor ficam para a 13a-2.
+
+### O que mudou
+- **Migração 030:** cria o clube «GameHall (demo)» (id fixo `…de30`), `tournaments.club_id` (FK `RESTRICT`, índice), liga todos os torneios existentes a ele e passa a obrigatório; `organizer_name` deixa de ser obrigatório (já não é lido).
+- **Servidor:** `organizerName` na app do jogador e no painel vem do nome do clube. `ClubSuspendAction` suspende os torneios do clube (motivo «Clube suspenso: …»), usando a mesma lógica da suspensão de um torneio (agora em `TournamentSuspender`: liberta reservas por pagar, avisa os jogadores, regista `tournament.suspended` com o clube). `club.suspended` guarda quantos torneios suspendeu. Reativar o clube **não** retoma os torneios.
+- **Seeds:** `demo_tournaments.sql` e `demo_voting.sql` ligam os torneios de demonstração ao clube demo. Nota: o nome do organizador mostrado passa a ser «GameHall (demo)».
+- **Testes:** `Seed.TournamentAsync` aceita `club:`; 2 testes novos em `StaffSuspensionHttpTests` (cascata; torneio↔clube e organizador).
+
+### Como testar à mão
+1. `make up`, depois os seeds demo (`make seed`). Na app e no painel os torneios aparecem com «GameHall (demo)» como organizador.
+2. No painel (Clubes) suspende o clube «GameHall (demo)» com 2 admins: em Torneios ficam todos os que estavam abertos/a decorrer suspensos com o motivo «Clube suspenso: …»; na app aparece «Suspenso» e chega o aviso. Em Auditoria há `club.suspended` e vários `tournament.suspended`.
+3. Reativa o clube: os torneios continuam suspensos; retoma-os um a um em Torneios.
+
+### O que pode partir
+- A migração falha se houver `INSERT INTO tournaments` sem `club_id` fora do repositório (scripts próprios): têm de passar o clube.
+- A cascata corre dentro da aprovação do pedido: um clube com muitos torneios demora mais (um por um, com avisos).
+
+### Que log colar
+`make test-integration` (esperado 286 = 284 + 2). Se falhar, o primeiro erro de cada teste.
+
+---
+
+## 2026-11-23 — Passo 12d-2: Definições da plataforma
+
+Estado: ⚠️ **servidor escrito mas não compilado nem executado** (não há .NET onde trabalho). ✅ painel: tsc, lint e 34 testes web passam. A 12d-1 ficou fechada com 277/277.
+
+### Decidido contigo
+- Só 3 definições novas: campos bloqueados, janela de correção do gestor (48 h) e comissão por defeito (15 %, de 0 a 100 %, por decisão tua de 2026-11-23; na prática 10–20 %).
+- Um único pedido de dois admins com várias alterações; campos bloqueados por caixas de marcar (lista fixa de 10 campos).
+- O filtro cumulativo de estados dos Torneios fica para depois.
+
+### O que mudou
+- **Migração 029:** valores por defeito em `platform_settings` (`locked_fields`, `correction_window_manager_hours`, `default_commission_percent`); `staff_requests` aceita o tipo `settings_change` sem alvo; só um pedido de definições aberto de cada vez.
+- **Servidor:** `Modules/Staff/PlatformConfig.cs` (leitura/validação, `SettingsChangeAction`, `GET /api/v1/staff/settings`); `RequestKinds.SettingsChange`, `TargetTypes.Platform`; o pedido leva `settings` (`lockedFields`, `correctionWindowManagerHours`, `defaultCommissionPercent`; o que vier a null não muda). Ao aprovar, só se gravam valores que realmente mudam; a auditoria `settings.changed` guarda antes e depois.
+- **Painel:** página **Definições** (menu do admin) e, em Pedidos, o cartão mostra as alterações pedidas.
+- **Testes novos:** 7 no servidor (`PlatformSettingsHttpTests`), 3 no painel.
+
+### Como testar à mão
+1. `make up`; entra como admin (precisas de 2 admins ativos) e abre **Definições**.
+2. Muda a comissão para 12 %, desmarca «Preço», escreve um motivo e carrega **Pedir alteração**. Os valores não mudam.
+3. Entra com o 2.º admin, vai a **Pedidos**: vês as alterações pedidas. Aprova (confirma a identidade).
+4. Em **Definições** os novos valores aparecem; em **Auditoria** há `settings.changed` com antes/depois.
+5. Tenta -1 % ou 101 % (recusa), e abrir 2 pedidos seguidos (o botão fica desativado).
+
+### O que pode partir
+- A migração 029 troca a constraint `ck_staff_requests_one_target` e o índice `ux_staff_requests_open` (os pedidos de contas, clubes e torneios devem continuar iguais: os testes da 12a–12c cobrem).
+- O pedido «sem alvo» é novo no motor (`StaffTarget.PlatformTarget`).
+
+### Que log colar
+`make test-integration` (esperado 284 = 277 + 7), `make web-test` (34) e, se algo falhar, o primeiro erro de cada teste.
+
+---
+
+## 2026-11-23 — Correção 12d-1: rota da auditoria duplicada
+
+Estado: ⚠️ escrito mas **não compilado nem executado**.
+
+- **Causa:** `GET /api/v1/staff/audit` estava registado duas vezes: a rota antiga (fase 10d, `StaffDataEndpoints.cs`) e a nova (`AuditViewEndpoints.cs`). O ASP.NET não escolhe e lança `AmbiguousMatchException` (500). Daí a exceção no painel e os 5 testes a falhar.
+- **Correção:** removida a rota antiga. A nova aceita agora também `clubId`, `before` (sinónimo de `beforeId`) e devolve `next` além de `nextBefore`, por isso o teste antigo `Only_admins_read_the_audit_and_it_can_be_filtered_by_club_and_paged` continua válido.
+- **Testar:** `make test-integration` (esperado: tudo verde, 277 testes) e abrir a página Auditoria no painel.
+- **Pode partir:** o limite máximo passou de 100 para 200 (só a nova). `StaffAudit.ListAsync` ficou sem uso (inofensivo).
+- **Se falhar:** cola a lista de testes falhados e o primeiro erro.
+
+---
+
+## 2026-11-22 — Passo 12d-1: ver a auditoria
+
+Estado: ⚠️ **servidor escrito mas não compilado nem executado** (não há .NET onde trabalho). ✅ painel: tsc, lint e 31 testes web passam. A 12c ficou fechada com 271/271.
+
+### Decidido contigo
+- 12d em dois passos; as Definições (12d-2) alteram-se por pedido de dois admins, com janela de 48 h e taxa de 15 % por defeito.
+- Auditoria com filtros, exportar CSV e atalhos por conta/torneio/clube.
+
+### O quê
+- `GET /api/v1/staff/audit` (admin): filtros cumulativos `action`, `actor` (parte do email, sem distinguir maiúsculas), `targetType`, `targetId`, `from`, `to` (exclusivo); mais recente primeiro; paginação por cursor (`beforeId` / `nextBefore`, 50 por página, máx. 200). `GET /audit/actions` (lista de ações para o filtro) e `GET /audit/export` (CSV até 5000 linhas; células protegidas contra «injeção de fórmulas» do Excel; a exportação fica registada como `audit.exported`).
+- Painel: página **Auditoria** (menu do admin) com filtros, antes/depois expansíveis, «Carregar mais», «Limpar» e «Exportar CSV»; «Ver auditoria» nos cartões de Clubes e de Torneios (abre já filtrado).
+- Sem migração nova: só lê `staff_audit_log`.
+- Ainda **sem** atalho por conta de gestor/admin (não há página de contas); fica para quando existir.
+
+### Como testar
+1. `make test-integration` (esperado: 271 + 6 novos em `AuditViewHttpTests`), `make web-lint`, `make web-test` (esperado 31), `make web-build`.
+2. À mão: abre **Auditoria** e vê as ações que já fizeste (suspensões, cancelamentos); filtra por ação, por parte do teu email e por datas; carrega mais; exporta o CSV e abre-o numa folha de cálculo; volta a abrir a Auditoria e confirma a linha `audit.exported`. Em **Torneios** e **Clubes**, o link «Ver auditoria» abre a página já filtrada.
+
+### O que pode partir
+- Compilação do servidor (ficheiro novo `AuditViewEndpoints.cs`), a pesquisa por email (`ILIKE`) e a leitura dos campos JSON (antes/depois).
+
+### Log a colar
+- `make test-integration` e `make web-*`.
+
+---
+
 ## 2026-11-22 — Correção 12c-3: o reembolso é o valor realmente pago
 
 - Problema (apanhado por ti): equipa de 9 a dividir 60 € pagou 9 × 6,67 = 60,03 €, mas o reembolso registava 60,00 €. Agora o valor é o que foi pago de facto: pagamento dividido = parte arredondada × jogadores que pagaram; «o líder paga tudo» = o valor que o líder pagou. Os cêntimos de arredondamento fazem parte.

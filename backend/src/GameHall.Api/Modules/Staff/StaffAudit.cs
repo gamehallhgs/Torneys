@@ -63,8 +63,43 @@ public sealed class StaffAudit(
 
     public string IpHash(string ip) => Hashing.Hmac(_pepper, "ip", ip)[..16];
 
+    /// <summary>
+    /// A que clube pertence o alvo (13b-3): assim a auditoria «por clube» mostra tudo o que lhe diz respeito (locais, rascunhos,
+    /// contas, convites, pedidos), mesmo quando quem age é um admin e a ação não indica o clube.
+    /// </summary>
+    private static async Task<Guid?> ClubOfTargetAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, AuditEntry e, CancellationToken ct)
+    {
+        if (!Guid.TryParse(e.TargetId, out var id))
+        {
+            return null;
+        }
+
+        var sql = e.TargetType switch
+        {
+            "club" => "SELECT id FROM clubs WHERE id = @Id",
+            "tournament" => "SELECT club_id FROM tournaments WHERE id = @Id",
+            "venue" => "SELECT club_id FROM venues WHERE id = @Id",
+            "staff_user" => "SELECT club_id FROM staff_users WHERE id = @Id",
+            "staff_invitation" => "SELECT club_id FROM staff_invitations WHERE id = @Id",
+            "staff_request" =>
+                """
+                SELECT COALESCE(r.target_club_id, t.club_id, v.club_id, u.club_id)
+                FROM staff_requests r
+                LEFT JOIN tournaments t ON t.id = r.target_tournament_id
+                LEFT JOIN venues v ON v.id = r.target_venue_id
+                LEFT JOIN staff_users u ON u.id = r.target_staff_id
+                WHERE r.id = @Id
+                """,
+            _ => null,
+        };
+        return sql is null
+            ? null
+            : await conn.ExecuteScalarAsync<Guid?>(new CommandDefinition(sql, new { Id = id }, transaction: tx, cancellationToken: ct));
+    }
+
     public async Task AppendAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, StaffActor actor, AuditEntry e, CancellationToken ct)
     {
+        var club = e.ClubId ?? await ClubOfTargetAsync(conn, tx, e, ct) ?? actor.ClubId;
         await conn.ExecuteAsync(new CommandDefinition(
             """
             INSERT INTO staff_audit_log
@@ -78,7 +113,7 @@ public sealed class StaffAudit(
                 At = clock.GetUtcNow().UtcDateTime,
                 ActorId = actor.StaffId,
                 ActorRole = actor.Role,
-                ClubId = e.ClubId ?? actor.ClubId,
+                ClubId = club,
                 e.Action,
                 e.TargetType,
                 e.TargetId,

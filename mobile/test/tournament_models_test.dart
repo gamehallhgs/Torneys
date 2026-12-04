@@ -44,6 +44,29 @@ void main() {
     expect(page.total, 1);
   });
 
+  test('lê a data de abertura das inscrições (pode faltar)', () {
+    expect(TournamentSummary.fromJson(summaryJson()).registrationOpensAt, isNull);
+    final s = TournamentSummary.fromJson({...summaryJson(), 'registrationOpensAt': '2026-10-01T09:00:00Z'});
+    expect(s.registrationOpensAt, DateTime.utc(2026, 10, 1, 9).toLocal());
+  });
+
+  test('«Inscrições em breve» só enquanto as inscrições não abriram e o torneio não está suspenso', () {
+    final now = DateTime.utc(2026, 9, 1, 12);
+    final soon = TournamentSummary.fromJson({...summaryJson(), 'registrationOpensAt': '2026-10-01T09:00:00Z'});
+    expect(soon.isRegistrationSoon(now), isTrue);
+    expect(soon.displayStatus(now), 'registration_soon');
+    expect(TournamentLabels.statusOf(soon.displayStatus(now)), 'Inscrições em breve');
+
+    // Já abriram: continua «Inscrições abertas».
+    final opened = TournamentSummary.fromJson({...summaryJson(), 'registrationOpensAt': '2026-08-01T09:00:00Z'});
+    expect(opened.displayStatus(now), opened.status);
+    // Sem data de abertura: abertas desde a publicação.
+    expect(TournamentSummary.fromJson(summaryJson()).isRegistrationSoon(now), isFalse);
+    // Suspenso: o estado «suspended» sobrepõe-se (não é «em breve»).
+    final suspended = TournamentSummary.fromJson({...summaryJson(), 'registrationOpensAt': '2026-10-01T09:00:00Z', 'suspended': true});
+    expect(suspended.isRegistrationSoon(now), isFalse);
+  });
+
   test('vagas restantes nunca ficam negativas', () {
     final s = TournamentSummary.fromJson(summaryJson(teams: 9, maxTeams: 8, confirmed: 9));
     expect(s.spotsLeft, 0);
@@ -100,7 +123,12 @@ void main() {
       'eligibility': {'canCreateTeam': false, 'reason': 'age_too_young'},
       'myTeamId': 't1',
       'myTeam': {'id': 't1', 'name': 'Águias', 'colorHex': '#E53935', 'isHost': true, 'membersCount': 5, 'confirmed': true},
+      'otherVenues': [
+        {'name': 'Pavilhão B', 'address': 'Rua 2'},
+        {'name': 'Campo C', 'address': ''},
+      ],
     });
+    expect(d.otherVenues, ['Pavilhão B — Rua 2', 'Campo C']);
     expect(d.myTeam?.name, 'Águias');
     expect(d.myTeam?.membersCount, 5);
     expect(d.myTeam?.isHost, isTrue);
@@ -124,6 +152,7 @@ void main() {
       'myTeam': null,
     });
     expect(d.myTeam, isNull);
+    expect(d.otherVenues, isEmpty);
     expect(d.myTeamId, isNull);
   });
 
@@ -131,6 +160,8 @@ void main() {
     expect(TournamentLabels.sport('futsal'), 'Futsal');
     expect(TournamentLabels.status('registration_open'), 'Inscrições abertas');
     expect(TournamentLabels.tiebreaker('head_to_head'), 'Confronto direto');
+    expect(TournamentLabels.tiebreaker('away_goals_for'), 'Golos marcados fora de casa');
+    expect(TournamentLabels.tiebreaker('opponents'), 'Desempenho dos adversários enfrentados');
     expect(TournamentLabels.ineligible('age_too_young', minAge: 18),
         contains('18 anos'));
   });
@@ -166,5 +197,24 @@ void main() {
       expect(TournamentLabels.statusOf('cancelled'), 'Cancelado');
       expect(TournamentLabels.ineligible('tournament_suspended', minAge: 18), contains('suspenso'));
     });
+  });
+
+  test('capa (13c-2): lê hasCover; sem o campo (servidor antigo) não há capa', () {
+    expect(TournamentSummary.fromJson(summaryJson()).hasCover, isFalse);
+    expect(TournamentSummary.fromJson(summaryJson()..['hasCover'] = true).hasCover, isTrue);
+  });
+
+  test('sem limite de equipas (13c-2b): maxTeams 0 não mostra "x/0" nem lota; lê minTeams', () {
+    final json = summaryJson();
+    json['maxTeams'] = 0;
+    json['minTeams'] = 6;
+    json['teamsConfirmed'] = 9;
+    json.remove('isFull');
+    final s = TournamentSummary.fromJson(json);
+    expect(s.unlimitedTeams, isTrue);
+    expect(s.minTeams, 6);
+    expect(s.spotsLeft, greaterThan(1000));
+    expect(TournamentLabels.teamsLine(9, 0, 2), '9 equipas confirmadas · 2 em formação');
+    expect(TournamentSummary.fromJson(summaryJson()).minTeams, 2);
   });
 }

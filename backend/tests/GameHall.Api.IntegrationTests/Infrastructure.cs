@@ -4,6 +4,7 @@ using GameHall.Api.Infrastructure.Email;
 using GameHall.Api.Infrastructure.Push;
 using GameHall.Api.Modules.Auth;
 using GameHall.Api.Modules.Games;
+using GameHall.Api.Modules.Payments;
 using GameHall.Api.Modules.Teams;
 using GameHall.Api.Modules.Tournaments;
 using GameHall.Api.Modules.Voting;
@@ -150,7 +151,7 @@ public abstract class DbTest : IAsyncLifetime
     public virtual async Task DisposeAsync() => await Db.DisposeAsync();
 
     protected TeamService Teams() => new(
-        new TeamStore(Src), new AuthStore(Src), new UsernameStore(Src), Email, Clock, NullLogger<TeamService>.Instance);
+        new TeamStore(Src), new AuthStore(Src), new UsernameStore(Src), Email, Clock, new FakePaymentProvider(), NullLogger<TeamService>.Instance);
 
     protected ReservationService Reservations() => new(Src, Clock, NullLogger<ReservationService>.Instance);
 
@@ -246,22 +247,24 @@ public static class Seed
     public static async Task<Guid> TournamentAsync(
         NpgsqlDataSource db, string status = "registration_open", int maxTeams = 4, string gender = "mixed",
         int minPlayers = 1, int maxPlayers = 7, TimeSpan? closesIn = null, TimeSpan? finishedAgo = null,
-        int windowHours = 6, string format = "league", int minAge = 13, int? maxAge = null, string? name = null)
+        int windowHours = 6, string format = "league", int minAge = 13, int? maxAge = null, string? name = null, Guid? club = null, string sport = "futsal")
     {
         var id = Guid.NewGuid();
         var n = Interlocked.Increment(ref _n);
         await using var c = await db.OpenConnectionAsync();
         await c.ExecuteAsync(
             """
-            INSERT INTO tournaments (id, name, organizer_name, sport, format, status, registration_closes_at, starts_on, ends_on,
+            INSERT INTO tournaments (id, name, club_id, sport, format, status, registration_closes_at, starts_on, ends_on,
                                      location_name, entry_fee_cents, min_age, max_age, max_teams, min_players_per_team,
                                      max_players_per_team, gender, finished_at, voting_window_hours)
-            VALUES (@Id, @Name, 'Organização', 'futsal', @Format, @Status, @Closes, current_date, current_date + 1,
+            VALUES (@Id, @Name, COALESCE(@Club::uuid, '00000000-0000-0000-0000-00000000de30'::uuid), @Sport, @Format, @Status, @Closes, current_date, current_date + 1,
                     'Pavilhão', 1000, @MinAge, @MaxAge, @Max, @Min, @MaxP, @Gender, @Finished, @Window)
             """,
             new
             {
                 Id = id,
+                Club = club,
+                Sport = sport,
                 Name = name ?? $"Torneio {n}",
                 Format = format,
                 Status = status,

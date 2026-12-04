@@ -3,18 +3,20 @@
 -- com datas relativas a hoje.
 BEGIN;
 
+-- Equipas criadas por "team-sim ACTION=fill-all" (líder falso sim.*@gamehall.sim). Os jogadores falsos são is_demo e saem abaixo.
+DELETE FROM teams WHERE host_user_id IN (SELECT id FROM users WHERE email LIKE 'sim.%@gamehall.sim');
 DELETE FROM teams WHERE is_demo;
 DELETE FROM tournaments WHERE is_demo;
 DELETE FROM users WHERE is_demo;
 
 INSERT INTO tournaments
-  (id, name, description, organizer_name, sport, format, has_third_place, tiebreakers, status,
+  (id, name, description, club_id, organizer_name, sport, format, has_third_place, tiebreakers, status,
    registration_opens_at, registration_closes_at, starts_on, ends_on, location_name, location_address,
    entry_fee_cents, min_age, max_age, max_teams, min_players_per_team, max_players_per_team, is_demo)
 VALUES
   (gen_random_uuid(), 'Taça GameHall 7 - Outono',
    'Eliminatórias a eliminar com jogo de atribuição do 3.º lugar. Inscrições abertas a equipas de futebol 7.',
-   'Associação Desportiva Demo', 'football7', 'single_elimination', true,
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Associação Desportiva Demo', 'football7', 'single_elimination', true,
    ARRAY['penalties'], 'registration_open',
    now() - interval '5 days', now() + interval '10 days', current_date + 20, current_date + 21,
    'Pavilhão GameHall Norte', 'Rua do Desporto 12, Porto',
@@ -22,23 +24,23 @@ VALUES
 
   (gen_random_uuid(), 'Torneio Futsal Jovem',
    'Fase de grupos seguida de eliminatórias, para jovens dos 13 aos 17 anos.',
-   'Clube Juventude Demo', 'futsal', 'groups_knockout', true,
-   ARRAY['points','head_to_head','goal_difference','goals_for','fair_play','draw'], 'registration_open',
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Clube Juventude Demo', 'futsal', 'groups_knockout', true,
+   ARRAY['points','goal_difference','goals_for','away_goals_for','wins','away_wins','opponents','fair_play'], 'registration_open',
    now() - interval '2 days', now() + interval '14 days', current_date + 25, current_date + 27,
    'Pavilhão Municipal de Braga', 'Av. da Liberdade 100, Braga',
    3500, 13, 17, 12, 7, 12, true),
 
   (gen_random_uuid(), 'Liga Fut11 Lisboa',
    'Campeonato a duas voltas em campo de 11. Inscrições quase esgotadas.',
-   'Federação Demo de Futebol', 'football11', 'league', false,
-   ARRAY['points','head_to_head','goal_difference','goals_for','goals_against','wins','fair_play','draw'], 'registration_open',
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Federação Demo de Futebol', 'football11', 'league', false,
+   ARRAY['points','goal_difference','goals_for','away_goals_for','wins','away_wins','opponents','fair_play'], 'registration_open',
    now() - interval '20 days', now() + interval '5 days', current_date + 12, current_date + 90,
    'Campo Municipal de Benfica', 'Estrada de Benfica 500, Lisboa',
    15000, 16, NULL, 12, 16, 22, true),
 
   (gen_random_uuid(), 'Copa Futsal Esgotada',
    'Torneio já com todas as vagas preenchidas (serve para testar o estado "cheio").',
-   'Associação Desportiva Demo', 'futsal', 'single_elimination', false,
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Associação Desportiva Demo', 'futsal', 'single_elimination', false,
    ARRAY['penalties'], 'registration_open',
    now() - interval '15 days', now() + interval '3 days', current_date + 9, current_date + 10,
    'Pavilhão GameHall Sul', 'Rua do Mar 3, Faro',
@@ -46,7 +48,7 @@ VALUES
 
   (gen_random_uuid(), 'Open Fut9 Porto',
    'Dupla eliminação (quadro de vencidos). Inscrições já fechadas, começa em breve.',
-   'Clube Juventude Demo', 'football9', 'double_elimination', false,
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Clube Juventude Demo', 'football9', 'single_elimination', false,
    ARRAY['penalties'], 'registration_closed',
    now() - interval '30 days', now() - interval '2 days', current_date + 3, current_date + 4,
    'Complexo Desportivo do Porto', 'Rua das Flores 45, Porto',
@@ -54,23 +56,23 @@ VALUES
 
   (gen_random_uuid(), 'Copa Futsal Verão',
    'Fase de grupos e eliminatórias. A decorrer.',
-   'Federação Demo de Futebol', 'futsal', 'groups_knockout', true,
-   ARRAY['points','head_to_head','goal_difference','goals_for','fair_play','draw'], 'ongoing',
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Federação Demo de Futebol', 'futsal', 'groups_knockout', true,
+   ARRAY['points','goal_difference','goals_for','away_goals_for','wins','away_wins','opponents','fair_play'], 'ongoing',
    now() - interval '40 days', now() - interval '10 days', current_date - 2, current_date + 5,
    'Pavilhão GameHall Norte', 'Rua do Desporto 12, Porto',
    4500, 16, NULL, 8, 7, 12, true),
 
   (gen_random_uuid(), 'Liga Fut7 Primavera',
    'Campeonato em formato de liga. A decorrer.',
-   'Associação Desportiva Demo', 'football7', 'league', false,
-   ARRAY['points','head_to_head','goal_difference','goals_for','wins','draw'], 'ongoing',
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Associação Desportiva Demo', 'football7', 'league', false,
+   ARRAY['points','goal_difference','goals_for','away_goals_for','wins','away_wins','opponents','fair_play'], 'ongoing',
    now() - interval '70 days', now() - interval '45 days', current_date - 20, current_date + 30,
    'Campo Sintético de Coimbra', 'Rua do Estádio 8, Coimbra',
    9000, 18, NULL, 6, 9, 14, true),
 
   (gen_random_uuid(), 'Torneio Fut7 Verão',
    'Edição terminada (campeão: Águias do Tejo).',
-   'Clube Juventude Demo', 'football7', 'single_elimination', true,
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Clube Juventude Demo', 'football7', 'single_elimination', true,
    ARRAY['penalties'], 'finished',
    now() - interval '90 days', now() - interval '50 days', current_date - 35, current_date - 30,
    'Campo Sintético de Coimbra', 'Rua do Estádio 8, Coimbra',
@@ -78,15 +80,15 @@ VALUES
 
   (gen_random_uuid(), 'Taça Futsal Natal',
    'Edição terminada do ano passado.',
-   'Associação Desportiva Demo', 'futsal', 'groups_knockout', true,
-   ARRAY['points','head_to_head','goal_difference','goals_for','fair_play','draw'], 'finished',
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Associação Desportiva Demo', 'futsal', 'groups_knockout', true,
+   ARRAY['points','goal_difference','goals_for','away_goals_for','wins','away_wins','opponents','fair_play'], 'finished',
    now() - interval '200 days', now() - interval '130 days', current_date - 125, current_date - 120,
    'Pavilhão Municipal de Braga', 'Av. da Liberdade 100, Braga',
    3000, 13, NULL, 4, 7, 12, true),
 
   (gen_random_uuid(), 'Taça Inverno Sub-17 (suspensa)',
    'Inscrições abertas mas SUSPENSO pelos administradores (serve para testar o estado «suspenso»).',
-   'Clube Juventude Demo', 'futsal', 'single_elimination', false,
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Clube Juventude Demo', 'futsal', 'single_elimination', false,
    ARRAY['penalties'], 'registration_open',
    now() - interval '6 days', now() + interval '12 days', current_date + 22, current_date + 23,
    'Pavilhão Municipal de Braga', 'Av. da Liberdade 100, Braga',
@@ -94,15 +96,15 @@ VALUES
 
   (gen_random_uuid(), 'Liga Fut9 Centro (suspensa)',
    'A decorrer mas SUSPENSA pelos administradores.',
-   'Federação Demo de Futebol', 'football9', 'league', false,
-   ARRAY['points','head_to_head','goal_difference','goals_for','wins','draw'], 'ongoing',
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Federação Demo de Futebol', 'football9', 'league', false,
+   ARRAY['points','goal_difference','goals_for','away_goals_for','wins','away_wins','opponents','fair_play'], 'ongoing',
    now() - interval '40 days', now() - interval '20 days', current_date - 6, current_date + 40,
    'Campo Sintético de Coimbra', 'Rua do Estádio 8, Coimbra',
    7000, 16, NULL, 6, 11, 15, true),
 
   (gen_random_uuid(), 'Rascunho (não aparece na app)',
    'Torneio em rascunho: serve para confirmar que não é público.',
-   'Associação Desportiva Demo', 'futsal', 'league', false,
+   '00000000-0000-0000-0000-00000000de30'::uuid, 'Associação Desportiva Demo', 'futsal', 'league', false,
    ARRAY['points'], 'draft',
    NULL, now() + interval '30 days', current_date + 60, current_date + 90,
    'Pavilhão GameHall Sul', NULL,
@@ -494,3 +496,6 @@ SELECT tr.name AS torneio, tr.max_teams AS vagas, count(*) AS equipas, count(t.c
 FROM tournaments tr JOIN teams t ON t.tournament_id = tr.id
 WHERE tr.is_demo AND tr.status = 'registration_open' GROUP BY tr.id ORDER BY tr.name;
 
+
+-- 13c-1: os torneios de demonstração já estão publicados (o clube «demo» não precisa de aprovação para o 1.º torneio).
+UPDATE tournaments SET published_at = COALESCE(published_at, created_at) WHERE status <> 'draft';

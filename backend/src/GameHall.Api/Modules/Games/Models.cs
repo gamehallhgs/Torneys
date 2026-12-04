@@ -26,6 +26,10 @@ public sealed class GameRow
     public int? HomePenalties { get; set; }
     public int? AwayPenalties { get; set; }
     public int HighlightsCount { get; set; }
+    public string? HomeSource { get; set; }
+    public string? AwaySource { get; set; }
+    public int Leg { get; set; }
+    public int? TieNumber { get; set; }
 }
 
 public sealed class EventRow
@@ -100,7 +104,11 @@ public sealed record GameDto(
     int? AwayGoals,
     int? HomePenalties,
     int? AwayPenalties,
-    int HighlightsCount);
+    int HighlightsCount,
+    string? HomeSource = null,
+    string? AwaySource = null,
+    int Leg = 0,
+    int? TieNumber = null);
 
 public sealed record GameEventDto(Guid Id, Guid TeamId, string PlayerName, string Type, int? Minute);
 
@@ -139,9 +147,38 @@ public sealed record StandingRowDto(
     int GoalDifference,
     int Points,
     int YellowCards,
-    int RedCards);
+    int RedCards,
+    bool Tied = false,
+    int? TieGroup = null,
+    bool Decided = false);
 
-public sealed record StandingsGroupDto(string? Name, IReadOnlyList<StandingRowDto> Rows);
+/// <summary><see cref="Complete"/>: todos os jogos do grupo terminaram (só então o gestor pode decidir um empate).</summary>
+public sealed record StandingsGroupDto(string? Name, IReadOnlyList<StandingRowDto> Rows, bool Complete = false);
+
+/// <summary>Uma linha da tabela dos melhores N-ésimos classificados (um por grupo). <see cref="Qualifies"/>: está dentro das vagas.</summary>
+public sealed record BestRowDto(
+    int Position,
+    string GroupName,
+    Guid TeamId,
+    string Name,
+    string ColorHex,
+    int Played,
+    int Won,
+    int Drawn,
+    int Lost,
+    int GoalsFor,
+    int GoalsAgainst,
+    int GoalDifference,
+    int Points,
+    bool Qualifies,
+    bool Tied,
+    int? TieGroup,
+    bool Decided);
+
+public sealed record BestStandingsDto(int GroupPosition, int Slots, bool Complete, IReadOnlyList<BestRowDto> Rows);
+
+/// <summary>Decisão do gestor sobre um empate total: <see cref="TeamIds"/> pela ordem decidida (melhor primeiro).</summary>
+public sealed record TieDecisionRow(Guid Id, string Scope, IReadOnlyList<Guid> TeamIds, string Reason, DateTime DecidedAt);
 
 public sealed record StandingsDto(IReadOnlyList<string> Tiebreakers, IReadOnlyList<StandingsGroupDto> Groups);
 

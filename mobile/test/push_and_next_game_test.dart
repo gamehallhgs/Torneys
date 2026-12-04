@@ -108,6 +108,8 @@ void main() {
         'tournament_suspended',
         'tournament_resumed',
         'tournament_cancelled',
+        'tournament_changed',
+        'tournament_removed',
       ]) {
         final n = AppNotification.fromJson(infoJson(t));
         expect(AppNotification.infoTypes.contains(n.type), isTrue, reason: t);

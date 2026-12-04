@@ -100,9 +100,10 @@ class GameCard extends StatelessWidget {
                   Text('Penáltis ${g.penaltiesText!}',
                       style: const TextStyle(color: Colors.white60, fontSize: 12)),
                 ],
-                if (where.isNotEmpty) ...[
+                if (where.isNotEmpty || g.scheduledAt == null && g.status == 'scheduled') ...[
                   const SizedBox(height: 8),
-                  Text(where, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  Text(where.isNotEmpty ? where : 'Data por definir',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12)),
                 ],
                 if (g.highlightsCount > 0) ...[
                   const SizedBox(height: 6),

@@ -76,6 +76,33 @@ public static class EmailTemplates
         Expira em {hours} horas. Se não reconheces este pedido, rejeita-o e fala com {requesterName}.
         """);
 
+    public static (string Subject, string Body) StaffRequestDecided(string name, string action, bool approved, string? note)
+    {
+        var result = approved ? "aceite por um administrador. Já podes ver o resultado no painel." : "rejeitado por um administrador.";
+        var extra = string.IsNullOrWhiteSpace(note) ? "" : "Nota do administrador: " + note;
+        return (
+            approved ? "O teu pedido foi aceite no painel GameHall" : "O teu pedido foi rejeitado no painel GameHall",
+            $"""
+            Olá {name},
+
+            O teu pedido para {action} foi {result}
+
+            {extra}
+            """);
+    }
+
+    public static (string Subject, string Body) VenueArchivedByAdmin(string name, string venue, string reason) => (
+        "Um local do teu clube foi arquivado por um administrador",
+        $"""
+        Olá {name},
+
+        Um administrador do GameHall arquivou o local «{venue}» do teu clube.
+
+        Motivo indicado: {reason}
+
+        O local deixa de poder ser escolhido em novos torneios. Para o recuperares, abre o painel, vai a «Locais» e usa «Pedir recuperação»: um administrador vai analisar o pedido.
+        """);
+
     public static (string Subject, string Body) ManagerInvitation(string clubName, string link, int hours) => (
         $"Convite para gerir o clube {clubName} no GameHall",
         $"""
@@ -108,5 +135,29 @@ public static class EmailTemplates
         Olá {name},
 
         Confirmamos que a tua conta no GameHall Torneios foi eliminada e os teus dados pessoais foram anonimizados.
+        """);
+
+    public static (string Subject, string Body) TournamentAwaitingDecision(string tournamentName, DateTime deadlineUtc) => (
+        $"O torneio «{tournamentName}» precisa da tua decisão",
+        $"""
+        Olá,
+
+        As inscrições do torneio «{tournamentName}» terminaram sem o número mínimo de equipas confirmadas. As equipas que não chegaram a fechar foram eliminadas.
+
+        Tens até {deadlineUtc:dd/MM/yyyy HH:mm} (UTC) para decidires, no painel:
+        - prolongar as inscrições (dentro do limite permitido pela data de início do torneio); ou
+        - pedir o cancelamento com reembolso (decidido pela GameHall).
+
+        Se não decidires, o torneio é cancelado automaticamente nessa data e os reembolsos a quem já pagou ficam registados.
+        """);
+
+    public static (string Subject, string Body) TournamentDecisionReminder(string tournamentName, int daysPassed, int daysLeft, DateTime deadlineUtc) => (
+        $"Lembrete: o torneio «{tournamentName}» continua à espera da tua decisão",
+        $"""
+        Olá,
+
+        Já passaram {daysPassed} dias desde o fim das inscrições do torneio «{tournamentName}», que não atingiu o número mínimo de equipas. Faltam {daysLeft} dia(s) para o cancelamento automático ({deadlineUtc:dd/MM/yyyy HH:mm} UTC).
+
+        No painel podes prolongar as inscrições ou pedir o cancelamento com reembolso.
         """);
 }

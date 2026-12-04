@@ -29,7 +29,7 @@ public sealed class TeamStore(NpgsqlDataSource db)
     public static Task<TournamentGateRow?> GateAsync(IDbConnection c, IDbTransaction tx, Guid tournamentId) =>
         c.QuerySingleOrDefaultAsync<TournamentGateRow>(
             """
-            SELECT t.id, t.status, (t.suspended_at IS NOT NULL) AS suspended, t.min_age, t.max_age, t.gender, t.max_teams,
+            SELECT t.id, t.status, (t.suspended_at IS NOT NULL) AS suspended, t.registration_opens_at, t.min_age, t.max_age, t.gender, COALESCE(t.max_teams, 2147483647) AS max_teams,
                    (SELECT count(*)::int FROM teams x WHERE x.tournament_id = t.id AND x.confirmed_at IS NOT NULL) AS teams_confirmed
             FROM tournaments t
             WHERE t.id = @Id AND t.status <> 'draft'
@@ -45,7 +45,7 @@ public sealed class TeamStore(NpgsqlDataSource db)
                    t.closed_at, t.payment_mode, t.share_cents, t.reserved_at, t.reservation_expires_at,
                    tr.entry_fee_cents,
                    tr.name AS tournament_name, tr.status AS tournament_status, (tr.suspended_at IS NOT NULL) AS suspended, tr.min_age, tr.max_age, tr.gender,
-                   tr.min_players_per_team, tr.max_players_per_team, tr.registration_closes_at, tr.max_teams,
+                   tr.min_players_per_team, tr.max_players_per_team, tr.registration_opens_at, tr.registration_closes_at, COALESCE(tr.max_teams, 2147483647) AS max_teams,
                    (SELECT count(*)::int FROM teams x WHERE x.tournament_id = tr.id AND x.confirmed_at IS NOT NULL) AS teams_confirmed,
                    (SELECT count(*)::int FROM teams x WHERE x.tournament_id = tr.id AND x.reserved_at IS NOT NULL) AS teams_reserved
             FROM teams t

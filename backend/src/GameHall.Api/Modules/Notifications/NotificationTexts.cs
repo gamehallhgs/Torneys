@@ -90,6 +90,11 @@ public static class NotificationTexts
     public static string NowLeaderText(string teamName, string tournamentName) =>
         $"A liderança da equipa {teamName} ({tournamentName}) passou para ti. Agora geres o lobby: convites, pedidos, formação e fecho da equipa.";
 
+    public static string LeaderChangedTitle => "A equipa tem novo líder";
+
+    public static string LeaderChangedText(string teamName, string tournamentName, string newLeader) =>
+        $"O líder da equipa {teamName} ({tournamentName}) apagou a conta. {newLeader} é o novo líder.";
+
     public static string ConfirmedTitle => "Equipa confirmada";
 
     public static string Confirmed(string teamName, string tournamentName) =>

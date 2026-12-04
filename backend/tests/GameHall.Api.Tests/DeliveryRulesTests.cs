@@ -16,7 +16,7 @@ public class DeliveryRulesTests
             new[]
             {
                 "team_invite", "join_request", "team_confirmed", "slot_reserved", "reservation_expiring",
-                "reservation_expired", "game_starting", "game_changed", "tournament_suspended", "tournament_resumed", "tournament_cancelled"
+                "reservation_expired", "game_starting", "game_changed", "tournament_suspended", "tournament_resumed", "tournament_cancelled", "tournament_changed", "tournament_removed", "dates_confirmation"
             },
             NotificationTypes.PushTypes);
     }
@@ -38,6 +38,20 @@ public class DeliveryRulesTests
         Assert.DoesNotContain(type, NotificationTypes.PushTypes);
         Assert.DoesNotContain(type, NotificationTypes.EmailTypes);
         Assert.Contains(type, NotificationTypes.InfoTypes);
+    }
+
+    [Fact]
+    public void A_changed_tournament_goes_to_the_app_and_push_but_not_email()
+    {
+        Assert.Contains("tournament_changed", NotificationTypes.InfoTypes);
+        Assert.Contains("tournament_changed", NotificationTypes.PushTypes);
+        Assert.DoesNotContain("tournament_changed", NotificationTypes.EmailTypes);
+        Assert.Contains("tournament_removed", NotificationTypes.InfoTypes);
+        Assert.Contains("tournament_removed", NotificationTypes.PushTypes);
+        Assert.DoesNotContain("tournament_removed", NotificationTypes.EmailTypes);
+        Assert.Contains("dates_confirmation", NotificationTypes.InfoTypes);
+        Assert.Contains("dates_confirmation", NotificationTypes.PushTypes);
+        Assert.DoesNotContain("dates_confirmation", NotificationTypes.EmailTypes);
     }
 
     [Fact]

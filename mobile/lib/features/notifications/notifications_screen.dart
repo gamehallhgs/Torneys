@@ -103,6 +103,30 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     }
   }
 
+  Future<void> _answerDates(TournamentEventInfo info, {required bool keepGoing}) async {
+    if (_busy) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      await _repo.answerDatesConfirmation(info.confirmationId!, keepGoing: keepGoing);
+      _info = keepGoing ? 'Confirmaste: a equipa continua no torneio.' : 'A equipa saiu do torneio. O reembolso total fica registado.';
+    } catch (e, st) {
+      debugPrint('[GameHall] resposta às novas datas falhou: $e\n$st');
+      _error = friendlyError(e);
+    }
+    if (mounted) {
+      await _load();
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
   Future<void> _answerRequest(JoinRequestInfo request, {required bool accept}) async {
     if (_busy) {
       return;
@@ -220,7 +244,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       final info = n.info!;
       return TournamentEventNotificationCard(
         notification: n,
+        busy: _busy,
         onOpenTournament: info.tournamentExists ? () => _openTournament(info) : null,
+        onKeepGoing: info.confirmationPending ? () => _answerDates(info, keepGoing: true) : null,
+        onLeave: info.confirmationPending ? () => _answerDates(info, keepGoing: false) : null,
       );
     }
     if (AppNotification.eventTypes.contains(n.type) && n.event != null) {
@@ -482,10 +509,22 @@ class TeamEventNotificationCard extends StatelessWidget {
 
 /// Aviso de votação, jogo a começar ou jogo alterado: texto e botão para abrir o torneio.
 class TournamentEventNotificationCard extends StatelessWidget {
-  const TournamentEventNotificationCard({super.key, required this.notification, this.onOpenTournament});
+  const TournamentEventNotificationCard({
+    super.key,
+    required this.notification,
+    this.onOpenTournament,
+    this.busy = false,
+    this.onKeepGoing,
+    this.onLeave,
+  });
 
   final AppNotification notification;
   final VoidCallback? onOpenTournament;
+  final bool busy;
+
+  /// Só nos avisos de «novas datas» ainda por responder.
+  final VoidCallback? onKeepGoing;
+  final VoidCallback? onLeave;
 
   @override
   Widget build(BuildContext context) {
@@ -497,12 +536,25 @@ class TournamentEventNotificationCard extends StatelessWidget {
       title: e.title,
       body: e.message,
       createdAt: n.createdAt,
-      footer: onOpenTournament == null
-          ? const Text('O torneio já não existe.', style: TextStyle(color: Colors.white60))
-          : Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(onPressed: onOpenTournament, child: const Text('Ver torneio')),
-            ),
+      footer: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (onKeepGoing != null && onLeave != null)
+            Wrap(
+              spacing: 8,
+              children: [
+                FilledButton(onPressed: busy ? null : onKeepGoing, child: const Text('Continuar')),
+                OutlinedButton(onPressed: busy ? null : onLeave, child: const Text('Sair e ser reembolsado')),
+              ],
+            )
+          else if (n.type == AppNotification.datesConfirmation && e.confirmationStatus != null)
+            Text(NotificationLabels.datesOutcome(e.confirmationStatus!), style: const TextStyle(color: Colors.white70)),
+          if (onOpenTournament == null)
+            const Text('O torneio já não existe.', style: TextStyle(color: Colors.white60))
+          else
+            TextButton(onPressed: onOpenTournament, child: const Text('Ver torneio')),
+        ],
+      ),
     );
   }
 }

@@ -16,7 +16,7 @@ public static class StaffRequestEndpoints
             return outcome.IsOk
                 ? Results.Created($"/api/v1/staff/requests/{outcome.Value!.Id}", outcome.Value)
                 : outcome.Error!.ToResult();
-        }).RequireAuthorization(StaffSessionService.PolicyAdmin).RequireRateLimiting("auth");
+        }).RequireAuthorization(StaffSessionService.PolicyAny).RequireRateLimiting("auth"); // admins e gestores (o serviço confere o papel de cada tipo)
 
         g.MapGet("/requests", async (string? status, int? limit, StaffRequestService svc, CancellationToken ct) =>
         {

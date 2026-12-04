@@ -35,14 +35,14 @@ SELECT * FROM (VALUES
 ) AS v(ti, name, format, ago);
 
 INSERT INTO tournaments
-  (id, name, description, organizer_name, sport, format, has_third_place, tiebreakers, status,
+  (id, name, description, club_id, organizer_name, sport, format, has_third_place, tiebreakers, status,
    registration_opens_at, registration_closes_at, starts_on, ends_on, location_name, location_address,
    entry_fee_cents, min_age, max_age, max_teams, min_players_per_team, max_players_per_team, is_demo,
    district, municipality, finished_at, voting_window_hours)
 SELECT gen_random_uuid(), v.name,
        'Torneio terminado de demonstração para testar o pódio e a votação.',
-       'Associação Desportiva Demo', 'futsal', v.format, v.format = 'single_elimination',
-       CASE WHEN v.format = 'league' THEN ARRAY['points','head_to_head','goal_difference','goals_for','draw']
+       '00000000-0000-0000-0000-00000000de30'::uuid, 'Associação Desportiva Demo', 'futsal', v.format, v.format = 'single_elimination',
+       CASE WHEN v.format = 'league' THEN ARRAY['points','goal_difference','goals_for','away_goals_for','wins','away_wins','opponents','fair_play']
             ELSE ARRAY['penalties'] END,
        'finished',
        now() - interval '40 days', now() - interval '30 days', current_date - 2, current_date - 1,

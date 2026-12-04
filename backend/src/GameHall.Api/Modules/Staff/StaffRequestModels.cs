@@ -23,6 +23,12 @@ public static class RequestKinds
     public const string TournamentSuspend = "tournament_suspend";
     public const string TournamentResume = "tournament_resume";
     public const string TournamentCancel = "tournament_cancel";
+    public const string SettingsChange = "settings_change";
+    public const string VenueRestore = "venue_restore";
+    public const string TournamentPublish = "tournament_publish";
+    public const string TournamentSuspendRequest = "tournament_suspend_request";
+    public const string TournamentCancelRequest = "tournament_cancel_request";
+    public const string TournamentDatesRequest = "tournament_dates_request";
 }
 
 /// <summary>Sobre o quê o pedido atua: uma conta de staff (por email) ou um clube/torneio (por id).</summary>
@@ -31,14 +37,20 @@ public static class TargetTypes
     public const string Staff = "staff";
     public const string Club = "club";
     public const string Tournament = "tournament";
+    public const string Venue = "venue";
+
+    /// <summary>Sem alvo: as definições da plataforma (um pedido aberto de cada vez).</summary>
+    public const string Platform = "platform";
 }
 
 /// <param name="TargetEmail">Pedidos sobre uma conta de staff: o email da conta.</param>
 /// <param name="NewEmail">Só para a transferência da conta de um gestor: o email do novo titular.</param>
 /// <param name="TargetId">Pedidos sobre um clube ou um torneio: o id.</param>
+/// <param name="Settings">Só para alterar as definições da plataforma: o que mudar (o que vier a null não muda).</param>
 /// <param name="RegistrationClosesAt">Só para retomar um torneio: novo fim das inscrições (obrigatório se o prazo já passou ou está a acabar).</param>
 public sealed record CreateStaffRequest(
-    string? Kind, string? TargetEmail, string? Reason, string? NewEmail = null, Guid? TargetId = null, DateTime? RegistrationClosesAt = null);
+    string? Kind, string? TargetEmail, string? Reason, string? NewEmail = null, Guid? TargetId = null, DateTime? RegistrationClosesAt = null, SettingsChanges? Settings = null,
+    DateOnly? StartsOn = null, DateOnly? EndsOn = null);
 
 public sealed record RejectStaffRequest(string? Note);
 
@@ -51,6 +63,18 @@ public sealed class StaffTarget
     public Guid? ClubId { get; set; }
     public string DisplayName { get; set; } = "";
     public string Email { get; set; } = "";
+
+    /// <summary>Torneio: já houve o 1.º pagamento (first_payment_at). Decide se se cancela ou se suspende/reembolsa.</summary>
+    public bool HasPayments { get; set; }
+
+    /// <summary>Torneio: o clube dele está suspenso (não se retoma enquanto estiver).</summary>
+    public bool ClubSuspended { get; set; }
+
+    /// <summary>Torneio: ficou à espera de decisão do gestor (prazo passou sem o mínimo de equipas; 13d-1).</summary>
+    public bool AwaitingDecision { get; set; }
+
+    /// <summary>Alvo «virtual» dos pedidos que não atuam sobre uma conta, clube ou torneio (as definições).</summary>
+    public static readonly StaffTarget PlatformTarget = new() { Id = Guid.Empty, Role = "platform", Status = "active", DisplayName = "Definições da plataforma" };
 }
 
 public sealed class StaffRequestRow
@@ -63,6 +87,7 @@ public sealed class StaffRequestRow
     public Guid? TargetStaffId { get; set; }
     public Guid? TargetClubId { get; set; }
     public Guid? TargetTournamentId { get; set; }
+    public Guid? TargetVenueId { get; set; }
     public string? TargetName { get; set; }
     public string? TargetEmail { get; set; }
     public string Reason { get; set; } = "";
@@ -97,13 +122,20 @@ public sealed record StaffRequestDto(
     string? NewEmail = null,
     Guid? TargetClubId = null,
     Guid? TargetTournamentId = null,
-    DateTime? RegistrationClosesAt = null)
+    DateTime? RegistrationClosesAt = null,
+    SettingsChanges? Settings = null,
+    Guid? TargetVenueId = null,
+    DateOnly? StartsOn = null,
+    DateOnly? EndsOn = null)
 {
     public static StaffRequestDto From(StaffRequestRow r) => new(
         r.Id, r.Kind, r.Status, r.RequestedBy, r.RequestedByName, r.TargetStaffId, r.TargetName, r.TargetEmail,
         r.Reason, r.CreatedAt, r.ExpiresAt, r.DecidedBy, r.DecisionNote, r.ExecutedAt, r.ClosedAt, r.FailureCode,
         PayloadText(r.Payload, "newEmail"), r.TargetClubId, r.TargetTournamentId,
-        PayloadText(r.Payload, "registrationClosesAt") is { } d && DateTime.TryParse(d, null, System.Globalization.DateTimeStyles.RoundtripKind, out var at) ? at : null);
+        PayloadText(r.Payload, "registrationClosesAt") is { } d && DateTime.TryParse(d, null, System.Globalization.DateTimeStyles.RoundtripKind, out var at) ? at : null,
+        r.Kind == RequestKinds.SettingsChange ? SettingsChangeAction.ChangesOf(r.Payload) : null, r.TargetVenueId,
+        r.Kind == RequestKinds.TournamentDatesRequest ? TournamentDatesChangeAction.DatesOf(r.Payload)?.Start : null,
+        r.Kind == RequestKinds.TournamentDatesRequest ? TournamentDatesChangeAction.DatesOf(r.Payload)?.End : null);
 
     /// <summary>Quem vai aprovar tem de ver o email do novo titular numa transferência.</summary>
     private static string? PayloadText(string payload, string name)
@@ -144,6 +176,9 @@ public static class RequestErrors
     public static readonly ApiError CannotDecideOwn =
         new(StatusCodes.Status403Forbidden, "cannot_decide_own_request",
             "Quem abre o pedido não o pode aprovar nem rejeitar: tem de ser outro administrador.");
+
+    public static readonly ApiError WrongRole =
+        new(StatusCodes.Status403Forbidden, "request_wrong_role", "Este tipo de pedido não pode ser aberto com a tua conta.");
 
     public static readonly ApiError OnlyRequesterCancels =
         new(StatusCodes.Status403Forbidden, "only_requester_cancels", "Só quem abriu o pedido o pode cancelar.");

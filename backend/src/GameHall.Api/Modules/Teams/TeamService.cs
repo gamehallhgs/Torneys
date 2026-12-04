@@ -2,6 +2,7 @@ using GameHall.Api.Common;
 using GameHall.Api.Infrastructure.Email;
 using GameHall.Api.Modules.Auth;
 using GameHall.Api.Modules.Notifications;
+using GameHall.Api.Modules.Payments;
 using GameHall.Api.Modules.Tournaments;
 using Npgsql;
 
@@ -24,6 +25,7 @@ internal static class TeamErrors
     /// <summary>Erro quando o torneio não aceita a ação: «suspenso» tem o seu próprio código.</summary>
     public static ApiError NotOpen(string effectiveStatus) => effectiveStatus == "suspended" ? TournamentSuspended : RegistrationClosed;
 
+    public static readonly ApiError PaymentFailed = new(409, "payment_failed", "O pagamento não foi aceite. Tenta outra vez.");
     public static readonly ApiError NotPending = new(409, "not_pending", "Este pedido já foi tratado.");
     public static readonly ApiError NameTaken = new(409, "team_name_taken", "Já existe uma equipa com esse nome neste torneio.");
     public static readonly ApiError ColorTaken = new(409, "team_color_taken", "Já existe uma equipa com essa cor neste torneio.");
@@ -132,6 +134,7 @@ public sealed class TeamService(
     UsernameStore usernames,
     IEmailSender email,
     TimeProvider clock,
+    IPaymentProvider payments,
     ILogger<TeamService> log)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
@@ -296,7 +299,7 @@ public sealed class TeamService(
         var reservation = new TeamReservationDto(
             state, team.ClosedAt,
             state == ReservationRules.Reserved ? team.ReservationExpiresAt : null,
-            queuePosition, team.TeamsReserved, team.MaxTeams,
+            queuePosition, team.TeamsReserved, TournamentRules.PublicMax(team.MaxTeams),
             ReservationRules.ReservationMinutes, ReservationRules.PenaltyMinutes);
 
         // Valores: antes de fechar, pré-visualização do pagamento dividido (arredondado para cima).
@@ -320,7 +323,7 @@ public sealed class TeamService(
             new TeamTournamentDto(
                 team.TournamentId, team.TournamentName, team.TournamentStatus,
                 team.MinPlayersPerTeam, team.MaxPlayersPerTeam, team.RegistrationClosesAt,
-                team.TeamsConfirmed, team.MaxTeams,
+                team.TeamsConfirmed, TournamentRules.PublicMax(team.MaxTeams),
                 string.IsNullOrWhiteSpace(team.RulesText) ? TournamentRules.PlaceholderRules : team.RulesText),
             members.Count,
             memberDtos,
@@ -1431,8 +1434,15 @@ public sealed class TeamService(
                 return TeamErrors.PayBlocked(reason);
             }
 
-            await TeamStore.MarkPaidAsync(
-                c, tx, teamId, team.PaymentMode == ReservationRules.Total ? null : userId, now);
+            var total = team.PaymentMode == ReservationRules.Total;
+            var charge = await payments.ChargeAsync(
+                new PaymentRequest(teamId, userId, (team.ShareCents ?? 0) * (total ? members.Count : 1), $"Inscrição de {team.Name} em {team.TournamentName}"), ct);
+            if (!charge.Succeeded)
+            {
+                return TeamErrors.PaymentFailed;
+            }
+
+            await TeamStore.MarkPaidAsync(c, tx, teamId, total ? null : userId, now);
             if (ReservationRules.AllPaid(members.Count, await TeamStore.CountPaidAsync(c, tx, teamId)))
             {
                 await TeamStore.ConfirmTeamAsync(c, tx, teamId, now);

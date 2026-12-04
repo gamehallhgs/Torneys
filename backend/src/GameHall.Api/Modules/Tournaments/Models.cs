@@ -9,6 +9,7 @@ public sealed class TournamentRow
     public string OrganizerName { get; set; } = "";
     public string Sport { get; set; } = "";
     public string Format { get; set; } = "";
+    public bool NeutralField { get; set; } = true;
     public bool HasThirdPlace { get; set; }
     public string[] Tiebreakers { get; set; } = [];
     public string Status { get; set; } = "";
@@ -17,6 +18,7 @@ public sealed class TournamentRow
     public bool Suspended { get; set; }
     public string? SuspensionReason { get; set; }
     public DateTime? RegistrationOpensAt { get; set; }
+    public bool HasCover { get; set; }
     public DateTime RegistrationClosesAt { get; set; }
     public DateOnly StartsOn { get; set; }
     public DateOnly EndsOn { get; set; }
@@ -29,6 +31,7 @@ public sealed class TournamentRow
     public int? MaxAge { get; set; }
     public string Gender { get; set; } = "mixed";
     public int MaxTeams { get; set; }
+    public int MinTeams { get; set; } = 2;
     public int MinPlayersPerTeam { get; set; }
     public int MaxPlayersPerTeam { get; set; }
     public string? RulesText { get; set; }
@@ -95,7 +98,10 @@ public sealed record TournamentSummaryDto(
     bool IsSoldOut = false,
     string Gender = "mixed",
     bool Suspended = false,
-    string? SuspensionReason = null);
+    string? SuspensionReason = null,
+    DateTime? RegistrationOpensAt = null,
+    bool HasCover = false,
+    int MinTeams = 2);
 
 public sealed record TournamentPageDto(
     IReadOnlyList<TournamentSummaryDto> Items, int Total, int Page, int PageSize);
@@ -121,4 +127,8 @@ public sealed record TournamentDetailDto(
     EligibilityDto Eligibility,
     Guid? MyTeamId,
     MyTeamBriefDto? MyTeam,
-    string Rules = "");
+    string Rules = "",
+    IReadOnlyList<OtherVenueDto>? OtherVenues = null);
+
+/// <summary>Outro local onde o torneio também se joga (além do principal).</summary>
+public sealed record OtherVenueDto(string Name, string Address);

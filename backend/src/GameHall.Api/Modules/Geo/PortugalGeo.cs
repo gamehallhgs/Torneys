@@ -177,7 +177,7 @@ public static class PortugalGeo
             "Batalha",
             "Bombarral",
             "Caldas da Rainha",
-            "Castanheira de Pera",
+            "Castanheira de Pêra",
             "Figueiró dos Vinhos",
             "Leiria",
             "Marinha Grande",
