@@ -120,3 +120,5 @@
 /src/src/GameHall.Api/bin/Debug/net10.0/Database/Migrations/045_withdrawals.sql
 /src/src/GameHall.Api/bin/Debug/net10.0/Database/Migrations/046_tiebreakers_default.sql
 /src/src/GameHall.Api/bin/Debug/net10.0/Database/Migrations/047_tie_decisions.sql
+/src/src/GameHall.Api/bin/Debug/net10.0/Database/Migrations/048_team_exclusion.sql
+/src/src/GameHall.Api/bin/Debug/net10.0/Database/Migrations/049_team_contests.sql

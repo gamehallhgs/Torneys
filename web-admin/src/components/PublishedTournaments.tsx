@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Field } from '@/components/Field'
 import { DateConfirmationsBox, DatesRequestBox } from '@/components/DatesBox'
+import { TeamMembers } from '@/components/TeamMembers'
+import { PublishedCoverBox } from '@/components/PublishedCoverBox'
 import { SuspendBox } from '@/components/SuspendBox'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -15,7 +17,7 @@ import {
 import { ApiError, errorMessage } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
-function TeamsTable({ id }: { id: string }) {
+export function TeamsTable({ id }: { id: string }) {
   const [teams, setTeams] = useState<PublishedTeam[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -56,6 +58,9 @@ function TeamsTable({ id }: { id: string }) {
                 <span className="mr-2 inline-block size-3 rounded-full align-middle" style={{ backgroundColor: t.colorHex }} aria-hidden />
                 {t.name}
                 {t.isDemo && <span className="ml-1 text-xs text-muted-foreground">(demo)</span>}
+                {t.withdrawn && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs">Saiu</span>}
+                {t.withdrawn && t.withdrawnReason && <span className="block text-xs text-muted-foreground">{t.withdrawnReason}</span>}
+                <div className="mt-1"><TeamMembers tournamentId={id} teamId={t.id} teamName={t.name} /></div>
               </td>
               <td className="py-1 pr-3">{t.leaderName ?? '—'}</td>
               <td className="py-1 pr-3">{t.players}</td>
@@ -75,7 +80,7 @@ const STATE_OPTIONS = [
   { value: 'suspended', label: 'Suspensos' },
 ]
 
-export function PublishedTournaments({ clubId, reloadKey, onEdit, canAskSuspension = false, canCancel = false }: {
+export function PublishedTournaments({ clubId, reloadKey, onEdit, canAskSuspension = false, canCancel = false, canEditCover = false }: {
   clubId?: string
   reloadKey: number
   /** Só o gestor edita (até ao 1.º pagamento; depois só os campos não bloqueados). */
@@ -84,6 +89,8 @@ export function PublishedTournaments({ clubId, reloadKey, onEdit, canAskSuspensi
   canAskSuspension?: boolean
   /** Só o gestor: cancela (como apagar) enquanto ninguém pagou. */
   canCancel?: boolean
+  /** 14j: só o gestor muda ou remove a capa (torneio não terminado, cancelado nem suspenso). */
+  canEditCover?: boolean
 }) {
   const [items, setItems] = useState<PublishedTournament[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -92,6 +99,7 @@ export function PublishedTournaments({ clubId, reloadKey, onEdit, canAskSuspensi
   const [dating, setDating] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [cancelling, setCancelling] = useState<string | null>(null)
+  const [covering, setCovering] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [filters, setFilters] = useState<PublishedFilters>(NO_PUBLISHED_FILTERS)
@@ -160,6 +168,11 @@ export function PublishedTournaments({ clubId, reloadKey, onEdit, canAskSuspensi
                       Confirmações das datas
                     </Button>
                   )}
+                  {canEditCover && !t.suspended && !['finished', 'cancelled'].includes(t.status) && (
+                    <Button size="sm" variant="outline" aria-label={`Capa de ${t.name}`} aria-expanded={covering === t.id} onClick={() => setCovering(covering === t.id ? null : t.id)}>
+                      Capa
+                    </Button>
+                  )}
                   {canCancel && !t.suspended && !t.hasPayments && ['registration_open', 'registration_closed'].includes(t.status) && cancelling !== t.id && (
                     <Button size="sm" variant="outline" aria-label={`Cancelar ${t.name}`} onClick={() => setCancelling(t.id)}>Cancelar torneio</Button>
                   )}
@@ -216,6 +229,15 @@ export function PublishedTournaments({ clubId, reloadKey, onEdit, canAskSuspensi
                   onCancel={() => setCancelling(null)}
                   onDone={(msg) => {
                     setCancelling(null)
+                    setNotice(msg)
+                    setReload((n) => n + 1)
+                  }}
+                />
+              )}
+              {covering === t.id && (
+                <PublishedCoverBox
+                  t={t}
+                  onChanged={(msg) => {
                     setNotice(msg)
                     setReload((n) => n + 1)
                   }}

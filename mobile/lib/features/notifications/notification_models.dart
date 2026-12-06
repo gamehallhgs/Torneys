@@ -194,6 +194,8 @@ class AppNotification {
   static const tournamentChanged = 'tournament_changed';
   static const tournamentRemoved = 'tournament_removed';
   static const datesConfirmation = 'dates_confirmation';
+  static const teamExcluded = 'team_excluded';
+  static const teamContestDecided = 'team_contest_decided';
 
   /// Avisos sobre um torneio/jogo (guardam [info]).
   static const infoTypes = {
@@ -208,6 +210,8 @@ class AppNotification {
     tournamentChanged,
     tournamentRemoved,
     datesConfirmation,
+    teamExcluded,
+    teamContestDecided,
   };
 
   static const eventTypes = {

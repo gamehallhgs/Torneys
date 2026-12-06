@@ -4,7 +4,8 @@ namespace GameHall.Api.Modules.Tournaments;
 
 /// <summary>
 /// Faz avançar o estado dos torneios com base nos jogos (minuto a minuto, e ao arranque):
-///   * "inscrições fechadas" -> "a decorrer" quando chega a hora do primeiro jogo (ou um jogo já começou);
+///   * "inscrições fechadas" -> "a decorrer" quando chega a hora do primeiro jogo (ou um jogo já começou); os jogos
+///     gerados pelo sistema só contam depois de o gestor os publicar;
 ///   * "a decorrer" -> "terminado" quando o resultado do último jogo é publicado (todos os jogos terminados
 ///     ou cancelados e pelo menos um terminado). finished_at = quando o último jogo foi atualizado e
 ///     voting_window_hours = a janela atual dos admins (a partir daqui o gestor tem esse tempo para abrir votações).
@@ -21,7 +22,10 @@ public sealed class TournamentLifecycleService(
             WHERE t.status = 'registration_closed' AND t.suspended_at IS NULL AND t.awaiting_decision_at IS NULL
               AND EXISTS (SELECT 1 FROM games g
                           WHERE g.tournament_id = t.id AND g.status <> 'cancelled'
-                            AND (g.status IN ('running', 'finished') OR g.scheduled_at <= now()))
+                            AND (g.status IN ('running', 'finished') OR g.scheduled_at <= now())
+                            -- jogos gerados pelo sistema só contam depois de publicados (14k): sem jogos publicados os
+                            -- jogadores não veriam jogos nem classificação num torneio «a decorrer».
+                            AND (NOT g.generated OR t.games_published_at IS NOT NULL))
             RETURNING 1
         ),
         done AS (

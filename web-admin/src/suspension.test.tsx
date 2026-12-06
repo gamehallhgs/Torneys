@@ -945,6 +945,46 @@ test('torneios publicados: mostra vagas livres e a lista de equipas inscritas', 
   expect(screen.getByText('Confirmada')).toBeInTheDocument()
 })
 
+test('torneios publicados: o gestor vê a pré-visualização, guarda e remove a capa; não há botão se terminou ou está suspenso', async () => {
+  let current = published()
+  const api = mockApi({
+    [`GET ${B}/session`]: managerSession(),
+    [`GET ${B}/tournament-drafts`]: () => ok({ items: [] }),
+    [`GET ${B}/venues`]: () => ok({ items: [venue()] }),
+    [`GET ${B}/club-tournaments`]: () => ok({ items: [current, published({ id: 'p2', name: 'Taça Velha', status: 'finished' }), published({ id: 'p3', name: 'Taça Parada', suspended: true })] }),
+    [`PUT ${B}/club-tournaments/p1/cover`]: () => {
+      current = published({ hasCover: true, coverKey: 'k9' })
+      return ok({ hasCover: true, coverKey: 'k9' })
+    },
+    [`DELETE ${B}/club-tournaments/p1/cover`]: () => {
+      current = published()
+      return ok({ hasCover: false, coverKey: null })
+    },
+  })
+  const user = userEvent.setup({ applyAccept: false })
+  renderApp('/rascunhos')
+  await screen.findByText('Taça Publicada')
+  expect(screen.queryByRole('button', { name: 'Capa de Taça Velha' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Capa de Taça Parada' })).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Capa de Taça Publicada' }))
+  const box = within(await screen.findByRole('group', { name: 'Capa de Taça Publicada' }))
+  await user.upload(box.getByLabelText('Escolher imagem de capa'), new File(['x'], 'doc.pdf', { type: 'application/pdf' }))
+  expect(await box.findByText('Escolhe uma imagem JPG, PNG ou WebP.')).toBeInTheDocument()
+  expect(api.of(`PUT ${B}/club-tournaments/p1/cover`)).toHaveLength(0)
+
+  await user.upload(box.getByLabelText('Escolher imagem de capa'), new File(['x'], 'capa.png', { type: 'image/png' }))
+  await user.click(await box.findByRole('button', { name: 'Guardar capa' }))
+  expect(await screen.findByText(/Capa de «Taça Publicada» atualizada/)).toBeInTheDocument()
+  expect(api.of(`PUT ${B}/club-tournaments/p1/cover`)).toHaveLength(1)
+
+  const after = within(await screen.findByRole('group', { name: 'Capa de Taça Publicada' }))
+  expect(await after.findByAltText('Capa atual de Taça Publicada')).toHaveAttribute('src', expect.stringContaining('/club-tournaments/p1/cover?size=thumb&v=k9'))
+  await user.click(after.getByRole('button', { name: 'Remover capa' }))
+  expect(await screen.findByText(/Capa de «Taça Publicada» removida/)).toBeInTheDocument()
+  expect(api.of(`DELETE ${B}/club-tournaments/p1/cover`)).toHaveLength(1)
+})
+
 test('torneios publicados: «Jogos» aparece com inscrições fechadas e a decorrer, mas não com inscrições abertas', async () => {
   mockApi({
     [`GET ${B}/session`]: managerSession(),
@@ -1338,4 +1378,28 @@ test('admin: ajusta o prazo das confirmações das novas datas', async () => {
   await user.click(screen.getByRole('button', { name: 'Ajustar prazo' }))
   expect(await screen.findByText(/mais 72 h/)).toBeInTheDocument()
   expect(api.of(`POST ${B}/club-tournaments/t1/date-confirmations/deadline`)[0].body).toEqual({ hours: 72 })
+})
+
+test('15a: o admin vê as equipas e os jogadores de qualquer torneio na página Torneios', async () => {
+  const api = mockApi({
+    [`GET ${B}/session`]: adminSession,
+    [`GET ${B}/tournaments`]: () => ok({ items: [tournament()] }),
+    [`GET ${B}/club-tournaments/t1/teams`]: () =>
+      ok({
+        tournament: published(),
+        teams: [{ id: 'x1', name: 'Os Vencedores', colorHex: '#ff0000', isDemo: false, leaderName: 'Ana Costa', players: 7, paid: 7, state: 'confirmed' }],
+      }),
+    [`GET ${B}/club-tournaments/t1/teams/x1/members`]: () =>
+      ok({
+        team: { id: 'x1', name: 'Os Vencedores', withdrawn: false, withdrawnReason: null },
+        members: [{ name: 'Ana Costa', age: 30, gender: 'female', isLeader: true, paid: true, joinedAt: '2026-11-01T10:00:00Z' }],
+      }),
+  })
+  const user = userEvent.setup()
+  renderApp('/torneios')
+  await user.click(await screen.findByRole('button', { name: /Equipas de Taça de Inverno/ }))
+  expect(await screen.findByText('Os Vencedores')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Ver jogadores de Os Vencedores' }))
+  expect(await screen.findByLabelText('Jogadores de Os Vencedores')).toBeInTheDocument()
+  expect(api.of(`GET ${B}/club-tournaments/t1/teams/x1/members`)).toHaveLength(1)
 })

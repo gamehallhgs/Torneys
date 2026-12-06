@@ -5,6 +5,146 @@ Legenda: ✅ verificado a sério · ⚠️ escrito mas **não compilado nem exec
 
 ---
 
+## 2026-12-06 — Passo 15c-1: contestação da exclusão (servidor + painel do admin)
+
+Estado: ⚠️ **escrito, a validar pelo Hugo.** Backend **não compilado nem executado por mim** (sem dotnet) e Flutter não corrido: contam `make test`, `make test-integration`, `flutter analyze/test`. Web (140 testes, tsc e eslint limpos) verificado por mim. A página da app do jogador é a **15c-2** (só depois de validares esta).
+
+### Decisões do Hugo (2026-12-05)
+Só a exclusão por violar as regras é contestável (a «retirada pelo gestor» não, porque não avisa a equipa). Só o líder contesta, em 7 dias desde a exclusão, uma vez por equipa e por torneio; se ninguém da equipa pagou não há contestação (a equipa fica só fora). O aviso de exclusão fica fixo na app do líder até ele recusar contestar, e desaparece passados os 7 dias sem contestar. Decisão por **2 admins diferentes**, ambos com reautenticação: um propõe (aceitar/rejeitar + resposta escrita), o outro confirma ou contraria (volta a pendente). Equipa excluída **nunca volta ao torneio** (jogos só são repostos se o gestor desfizer nos 30 s); contestação aceite gera pedido de reembolso (o que os jogadores pagaram). Avisos: admins por email; gestor vê no painel; resposta ao líder e membros por push, app e email. O gestor não decide nem responde.
+
+### O que mudou
+- Migração **049**: tabela `team_contests` (uma por equipa; estados `pending → proposed → accepted/rejected`) e `teams.contest_declined_at`. Usei uma tabela própria (e não o motor de pedidos) porque quem abre é um jogador e a decisão é «propor + confirmar».
+- API do jogador (precisa de sessão de jogador): `GET /api/v1/teams/{id}/exclusion` (estado, `canContest`, `pinned`, prazo), `POST …/contest` (`message` 20–1000), `POST …/contest/decline`. Erros: 403 `contest_not_leader`, 409 `contest_not_allowed`. Auditoria `team.contested` e `team.contest_declined`; email a todos os admins ativos.
+- API do admin: `GET /api/v1/staff/team-contests?status=open|accepted|rejected`, `POST …/{id}/propose` (`decision` accept|reject + `note`), `…/confirm`, `…/oppose`. Todas com reautenticação; erros 403 `contest_same_admin`, 409 `contest_wrong_status`. Ao confirmar «aceitar»: regista o reembolso em `refunds_due` (se houve pagamentos), a equipa continua excluída e os jogos ficam como estão. Auditoria `team.contest_proposed`, `team.contest_proposal_opposed`, `team.contest_accepted`, `team.contest_rejected`. Os membros recebem a notificação `team_contest_decided` (push, app e email) com a resposta; email aos outros admins quando há proposta.
+- `team_excluded` passa a levar o `teamId` (para a app abrir a contestação). `GET …/roster` devolve `contest` por equipa (o gestor vê o estado).
+- Painel: novo menu **Contestações** (só admin) com a lista «Por decidir / Aceites / Rejeitadas», proposta, confirmação, «Contrariar» e pedido de reautenticação; o ecrã «Jogos» do gestor mostra «Contestação: …» na equipa excluída.
+- Flutter: só a constante do novo tipo de notificação.
+- Testes: unitários +1 (**500**), integração +3 (407 → **410**), web +2 (**140**), Flutter 175.
+
+### Como testar à mão (ainda não há ecrã na app: usa SQL e curl, ou espera pela 15c-2)
+1. Preparar: excluir uma equipa com pagamentos (15b) e esperar 45 s pelo aviso; garantir que um jogador pagou: `UPDATE team_members SET paid_at = now() WHERE team_id = '<equipa>';` e `UPDATE teams SET payment_mode = 'split', share_cents = 500 WHERE id = '<equipa>';`
+2. Contestar como líder (token de jogador): `curl -X POST …/api/v1/teams/<equipa>/contest -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -d '{"message":"Peço que revejam a exclusão da nossa equipa."}'`. Alternativa sem curl: `INSERT INTO team_contests (id, tournament_id, team_id, message) VALUES (gen_random_uuid(), '<torneio>', '<equipa>', 'Peço que revejam a exclusão da nossa equipa.');`
+3. Painel (admin) → **Contestações**: propor aceitar com resposta (pede o código); precisas de um 2.º admin para confirmar (receita SQL do convite de admin de testes) ou, para ver só o fluxo, verificar que o botão «Confirmar» não aparece a quem propôs.
+4. Como 2.º admin: «Contrariar» (volta a pendente) ou «Confirmar decisão». Em «Reembolsos» aparece o valor (aceite). Nas notificações dos jogadores aparece «Contestação decidida».
+5. Gestor: ecrã «Jogos» → «Gerir equipas»: a equipa mostra «Contestação: …».
+6. Prazo: `UPDATE teams SET withdrawn_at = now() - interval '8 days' WHERE id = '<equipa>';` e o `POST …/contest` devolve 409.
+
+### O que pode partir
+Migração 049; SQL das listas (alias `x` no `/roster`, que agora junta `team_contests`); injeção de `IEmailSender`/`ILoggerFactory` nos endpoints; testes de regras de entrega.
+
+### Logs a colar se falhar
+Saída de `make test-integration`, `make test`, `make web-test` e `docker compose logs api --tail 100`.
+
+---
+
+## 2026-12-05 — Passo 15b: excluir uma equipa que violou as regras (com 30 s para desfazer)
+
+Estado: ⚠️ **escrito, a validar pelo Hugo.** Backend **não compilado nem executado por mim** (sem dotnet) e Flutter não corrido: contam `make test`, `make test-integration`, `flutter analyze/test`. Web (138 testes, tsc e eslint limpos) verificado por mim. 14k, 15a e a correção do admin validadas.
+
+### Decisões do Hugo (2026-12-05)
+Só o gestor exclui (o admin só vê), só com inscrições fechadas ou torneio a decorrer e não suspenso; motivo obrigatório e regra violada opcional; mesma mecânica da 14i (jogos anulados / vitória 1–0, recálculo) com pré-visualização; **sem reembolso automático nem registo** na tabela de reembolsos (a equipa contacta a GameHall se quiser contestar); aviso por push, app e email a todos os membros; auditoria; o gestor pode **desfazer em 30 segundos** (era 5 min, depois 1 min, ficou 30 s); passado esse tempo só por contestação (15c). Desfazer é recusado se algum jogo afetado foi alterado entretanto; os avisos só saem passado esse tempo (se desfizer a tempo ninguém recebe nada).
+
+### O que mudou
+- Migração **048**: `teams.withdrawn_kind` passa a aceitar `excluded`; colunas `excluded_rule`, `exclusion_undo` (estado dos jogos antes/depois, em jsonb) e `exclusion_notified_at`.
+- `POST …/teams/{id}/withdraw` aceita `kind = "excluded"` e `rule` (máx. 200). Com `preview` só mostra o que muda (e o aviso de reembolso). Auditoria `team.excluded`.
+- `POST …/teams/{id}/exclusion/undo` (só gestor): repõe a equipa e os jogos. Erros 409: `exclusion_undo_expired` (passaram 30 s, já avisados, ou não é uma exclusão) e `exclusion_undo_conflict` (um jogo afetado foi alterado). Auditoria `team.exclusion_undone`.
+- `GET …/roster` devolve `excludedRule` e `undoSecondsLeft` (e `undoSeconds`).
+- Avisos: nova notificação `team_excluded` (app, push e email) criada pelo `NotificationDispatcher` (de 15 em 15 s) só 30 s depois da exclusão, uma vez por equipa; equipas de demonstração nunca avisam. O aviso pode por isso chegar até cerca de 45 s depois.
+- Painel (ecrã «Jogos» → «Equipas e jogos especiais»): nova opção «Excluída por violar as regras» com «Regra violada (opcional)», aviso dos 30 s e do reembolso; botão «Desfazer exclusão» enquanto dura a janela (desaparece sozinho); a lista mostra «Saiu — Excluída por violar as regras: motivo (regra: …)». App Flutter: o tipo `team_excluded` aparece nas notificações como os outros avisos de torneio.
+- Testes: unitários +1 (**499**; e 2 testes existentes das regras de entrega atualizados), integração **+3** (404 → **407**), web +2 (**138**), Flutter 175 sem alterações.
+
+### Correção (2026-12-05, depois dos testes do Hugo)
+Integração 406/407: o teste «An_excluded_team_is_annulled_…» esperava avisos para uma equipa sem jogadores (as equipas do `ClosedTournamentAsync` não têm membros). **Erro só do teste**: passa a juntar 2 jogadores à equipa e espera 2 avisos. Código de produção sem alterações.
+
+### Como testar à mão
+1. Torneio com jogos gerados e inscrições fechadas, gestor: «Jogos» → «Gerir equipas e jogos» → «Retirar» numa equipa → «Porquê sai» = «Excluída por violar as regras», regra e motivo → «Ver o que muda» → «Confirmar saída».
+2. Desfazer: logo a seguir carregar em «Desfazer exclusão» (30 s): a equipa volta e os jogos ficam como estavam. Auditoria: `team.excluded` e `team.exclusion_undone`. Ninguém recebe aviso.
+3. Aviso: excluir de novo e esperar mais de 45 s; os membros recebem na app (centro de notificações), push (se tiverem) e email («Equipa excluída… Regra violada…»). O botão «Desfazer» já desapareceu; a API responde 409 `exclusion_undo_expired`.
+4. Alterar um jogo afetado dentro dos 30 s (por exemplo «Repor jogo») e tentar desfazer: recusado (`exclusion_undo_conflict`).
+5. Admin: vê a equipa com «Saiu»/motivo na lista; não tem botões de alteração. Outro clube: 404.
+6. SQL útil para não esperar: `UPDATE teams SET withdrawn_at = now() - interval '1 minute' WHERE id = '…';` (e esperar 15 s pelo envio).
+
+### O que pode partir
+Migração 048 (o `DO $$` apaga a restrição antiga de `withdrawn_kind` pelo nome encontrado); SQL do `desfazer` (casts de jsonb → colunas); testes de regras de entrega; serialização do estado dos jogos.
+
+### Logs a colar se falhar
+Saída de `make test-integration` (testes que falham) e `docker compose logs api --tail 100`; se a migração falhar, a mensagem completa do arranque da API.
+
+---
+
+## 2026-12-05 — Correção 15a: o admin não via equipas
+
+Estado: ✅ só painel (tsc e eslint limpos, **136** testes web); backend sem alterações.
+Causa: a API já deixava o admin ver equipas e jogadores, mas a página «Torneios» do admin não tinha botão (o «Ver equipas» só existia na página do gestor). Corrigido: cada torneio na página «Torneios» do admin tem «Ver equipas» e, em cada equipa, «Ver jogadores» (cada consulta auditada). +1 teste web.
+Como testar: entrar como admin → Torneios → «Ver equipas» → «Ver jogadores».
+
+---
+
+## 2026-12-04 — Passos 14k e 15a: arranque só com jogos publicados; jogadores de cada equipa
+
+Estado: ⚠️ **escrito, a validar pelo Hugo.** Backend **não compilado nem executado por mim** (sem dotnet): contam `make test` e `make test-integration`. Web (135 testes, tsc e eslint limpos) verificado por mim. 14j validada à mão.
+
+### Decisões do Hugo (2026-12-04)
+- **14k:** o torneio não passa a «A decorrer» se os jogos gerados não estiverem publicados.
+- **15a:** por jogador mostra-se nome (completo, por agora), idade, género, papel (líder/jogador), se pagou e quando entrou; **sem** email, telefone nem data de nascimento completa. Abre em «Ver equipas» (torneios publicados) e no ecrã «Jogos». Gestor só vê equipas do próprio clube; admin vê todas. Cada consulta fica na auditoria. Equipas que saíram continuam na lista com «Saiu» e o motivo do gestor.
+
+### O que mudou
+- `TournamentLifecycleService`: jogos gerados só contam para arrancar o torneio quando `games_published_at` está preenchido (jogos criados à mão continuam a contar). Ecrã «Jogos»: nota «O torneio só passa a “A decorrer” quando os jogos estiverem gerados e publicados.» com as inscrições fechadas e jogos por publicar.
+- `GET /api/v1/staff/club-tournaments/{id}/teams/{teamId}/members` (gestor do clube ou admin; outro clube → 404): devolve `team` e `members` (nome, idade, género, líder, pagou, entrou em; líder primeiro). Auditoria `team.members_viewed`. A lista `/teams` passa a incluir `withdrawn` e `withdrawnReason`.
+- Painel: botão «Ver jogadores» (carrega só ao clicar) em cada equipa de «Torneios publicados» e na lista do cartão «Equipas e jogos especiais»; etiqueta «Saiu» e motivo.
+- Testes: integração **401 + 1 (lifecycle) + 2 (15a) = 404**; web **135**; unitários 498 e Flutter 175 sem alterações.
+
+### Como testar à mão
+1. 14k: torneio com inscrições fechadas, jogos gerados mas **não** publicados; `UPDATE tournaments SET closes_at = now() - interval '1 hour'` não basta — pôr jogos com `scheduled_at` no passado e esperar 1 min: continua «Inscrições fechadas». Publicar os jogos: no minuto seguinte passa a «A decorrer».
+2. 15a: «Torneios publicados» → «Ver equipas» → «Ver jogadores» numa equipa: tabela com líder primeiro, idade, género, pagou.
+3. Retirar uma equipa (ecrã «Jogos»): continua na lista com «Saiu» e o motivo.
+4. Admin: vê as equipas de qualquer clube. Gestor de outro clube: 404 na API.
+5. Auditoria: uma linha `team.members_viewed` por consulta.
+
+### O que pode partir
+SQL do lifecycle (CTE `started`); consulta dos membros (colunas `users.birth_date/gender`); testes que dependiam de jogos gerados a pôr o torneio a decorrer sem publicar.
+
+### Logs a colar se falhar
+Saída de `make test-integration` (nomes dos testes que falham) e `docker compose logs api --tail 100`.
+
+---
+
+## 2026-12-04 — Passo 14j: capa de um torneio já publicado
+
+Estado: ⚠️ **escrito, a validar pelo Hugo.** Backend **não compilado nem executado por mim** (sem dotnet): contam `make test` e `make test-integration`. Web (134 testes, tsc e eslint limpos) verificado por mim.
+14i-3 validada nos testes (399 integração, 498 unitários, 133 web, 175 Flutter); testes à mão ficaram para depois.
+
+### Decisões do Hugo (2026-12-04)
+O gestor muda ou remove a capa em qualquer momento enquanto o torneio não estiver terminado, cancelado nem suspenso; **ninguém é avisado**; mesmas regras da imagem do rascunho (JPG, PNG ou WebP até 5 MB); auditoria («capa alterada», «capa removida», sem motivo); o admin só vê; botões no cartão de cada torneio publicado, com pré-visualização antes de guardar; a imagem antiga é apagada do armazenamento ao trocar ou remover.
+
+### O que mudou
+- `PUT/DELETE /api/v1/staff/club-tournaments/{id}/cover` (só o gestor do clube) e `GET …/cover?size=thumb` (gestor e admin). Erros: 409 `cover_wrong_status` (terminado/cancelado), 409 torneio suspenso, 400 imagem inválida, 413 grande de mais, 404 outro clube ou sem capa. Auditoria `tournament.cover_set` e `tournament.cover_removed`. Ficheiros antigos apagados. Os auxiliares das capas dos rascunhos passaram a `internal` para serem reutilizados.
+- Painel: em «Torneios publicados» o botão «Capa» (só gestor, escondido se terminado, cancelado ou suspenso) abre a caixa com a capa atual, «Escolher outra imagem» com pré-visualização, «Guardar capa», «Cancelar» e «Remover capa».
+- Testes: +2 integração (**401**), +1 web (**134**); unitários 498 e Flutter 175 sem alterações.
+
+### Como testar à mão
+1. Torneio publicado do clube (inscrições abertas): em «Torneios publicados» carregar em «Capa», escolher uma imagem JPG/PNG, ver a pré-visualização e «Guardar capa». A miniatura atual aparece; na app o torneio mostra a nova capa.
+2. Escolher um PDF (recusado) e uma imagem com mais de 5 MB (recusada).
+3. Trocar de novo e «Remover capa»: a app volta ao aspeto sem capa. Confirmar que os ficheiros antigos desapareceram do volume das imagens.
+4. Auditoria do clube: `tournament.cover_set` (uma por troca) e `tournament.cover_removed`.
+5. Torneio suspenso ou terminado/cancelado: o botão «Capa» não aparece (e a API responde 409).
+6. Admin: não tem o botão «Capa» (a API recusa com 403).
+7. Nenhuma notificação aos jogadores com equipa.
+
+### Correção (2026-12-04, depois dos testes do Hugo)
+- Teste de integração: o SQL que suspendia o torneio não respeitava `ck_tournaments_suspension` (exige `suspended_by` e motivo); corrigido.
+- **Erro encontrado à mão:** ao trocar a capa, a app/painel continuava a mostrar a antiga. Causa: o endereço da capa pública (`/tournaments/{id}/cover`) era sempre o mesmo e a resposta tem `Cache-Control: private, max-age=3600`; a app (cache de imagens por endereço) e os navegadores reutilizavam a imagem antiga. Correção: a API pública passa a devolver `coverKey` (muda a cada troca) em cada torneio e a app pede `…/cover?v=<coverKey>`; o painel já usava a chave no endereço. Flutter: `TournamentSummary.coverKey`, `TournamentCover(version:)`.
+
+- **Mesma causa, 2.ª correção:** a app em navegador mostrava a capa antiga mesmo depois de atualizar a página (só noutro navegador aparecia a nova), porque o navegador guardava a imagem uma hora com o mesmo endereço. O endpoint público da capa passa a responder `Cache-Control: private, no-cache` com `ETag` (a chave da capa): o navegador revalida sempre e recebe 304 se não mudou. Nota: a cópia já guardada no navegador (da versão antiga, 1 hora) só desaparece com «Ctrl+Shift+R» ou ao limpar a cache uma vez.
+
+### O que pode partir
+Os auxiliares de capa do rascunho passaram de `private` para `internal` (sem mudar o comportamento); nada de migrações.
+
+### Logs a colar
+Saída de `make test-integration` e `make web-test` se algo falhar.
+
+---
+
 ## 2026-12-04 — Passo 14i-3: o gestor decide os empates totais e os melhores N-ésimos entre grupos
 
 Estado: ⚠️ **escrito, a validar pelo Hugo.** Backend **não compilado nem executado por mim** (sem dotnet): contam `make test` e `make test-integration`. Web (133 testes, tsc e eslint limpos) verificado por mim; Flutter não corrido por mim.

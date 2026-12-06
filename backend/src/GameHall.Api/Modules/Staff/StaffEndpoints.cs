@@ -73,6 +73,7 @@ public static class StaffEndpoints
         g.MapVenueEndpoints();
         g.MapTournamentDraftEndpoints();
         g.MapTournamentPublishEndpoints();
+        g.MapPublishedCoverEndpoints();
         g.MapTournamentEditEndpoints();
         g.MapTournamentAdminCancelEndpoints();
         g.MapStaffDateConfirmationEndpoints();
@@ -81,6 +82,7 @@ public static class StaffEndpoints
         g.MapDurationEndpoints();
         g.MapWithdrawalEndpoints();
         g.MapStandingsEndpoints();
+        g.MapTeamContestStaffEndpoints();
     }
 
     internal static StaffSessionResponse BuildSessionResponse(HttpContext ctx, StaffSessionService sessions, string? state = null)

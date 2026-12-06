@@ -296,7 +296,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen> {
     ];
     return [
       if (s.hasCover) ...[
-        TournamentCover(tournamentId: s.id, height: 180),
+        TournamentCover(tournamentId: s.id, version: s.coverKey, height: 180),
         const SizedBox(height: 16),
       ],
       if (d.myTeam != null) ...[

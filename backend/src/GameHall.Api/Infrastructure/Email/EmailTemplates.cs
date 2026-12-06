@@ -76,6 +76,29 @@ public static class EmailTemplates
         Expira em {hours} horas. Se não reconheces este pedido, rejeita-o e fala com {requesterName}.
         """);
 
+    public static (string Subject, string Body) TeamContestOpened(string adminName, string teamName, string tournament, string leader, string message) => (
+        "Nova contestação de uma equipa excluída",
+        $"""
+        Olá {adminName},
+
+        {leader}, líder da equipa «{teamName}», contestou a exclusão do torneio «{tournament}».
+
+        Texto da contestação:
+        {message}
+
+        Abre o painel (Contestações): um administrador propõe a decisão e outro confirma.
+        """);
+
+    public static (string Subject, string Body) TeamContestProposed(string adminName, string proposer, string teamName, string tournament, bool accept) => (
+        "Contestação por confirmar no painel GameHall",
+        $"""
+        Olá {adminName},
+
+        {proposer} propôs {(accept ? "ACEITAR" : "REJEITAR")} a contestação da equipa «{teamName}» (torneio «{tournament}»).
+
+        Falta a confirmação de outro administrador (tu): abre o painel, em Contestações, confirma a tua identidade e confirma ou contraria.
+        """);
+
     public static (string Subject, string Body) StaffRequestDecided(string name, string action, bool approved, string? note)
     {
         var result = approved ? "aceite por um administrador. Já podes ver o resultado no painel." : "rejeitado por um administrador.";

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { TeamMembers } from '@/components/TeamMembers'
 import { Field } from '@/components/Field'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -8,7 +9,14 @@ import { errorMessage } from '@/lib/api'
 
 const SELECT_CLASS = 'h-9 rounded-md border border-border bg-transparent px-3 text-sm'
 
-const KIND_TEXT = { voluntary: 'A equipa pediu para sair', manager: 'Retirada pelo gestor' } as const
+const CONTEST_TEXT = {
+  pending: 'à espera de decisão dos administradores',
+  proposed: 'à espera de decisão dos administradores',
+  accepted: 'aceite (a equipa fica fora do torneio e é reembolsada)',
+  rejected: 'rejeitada',
+} as const
+
+const KIND_TEXT = { voluntary: 'A equipa pediu para sair', manager: 'Retirada pelo gestor', excluded: 'Excluída por violar as regras' } as const
 
 type Action = 'annul' | 'restore' | 'decide' | 'slot'
 
@@ -29,8 +37,10 @@ export function WithdrawalsCard({ id, games, onChanged }: { id: string; games: G
   const [reloadKey, setReloadKey] = useState(0)
 
   const [picked, setPicked] = useState<TournamentTeam | null>(null)
-  const [kind, setKind] = useState<'voluntary' | 'manager'>('voluntary')
+  const [kind, setKind] = useState<'voluntary' | 'manager' | 'excluded'>('voluntary')
   const [reason, setReason] = useState('')
+  const [rule, setRule] = useState('')
+  const [undoSeconds, setUndoSeconds] = useState(30)
   const [result, setResult] = useState<WithdrawalResult | null>(null)
 
   const [gameId, setGameId] = useState('')
@@ -49,6 +59,7 @@ export function WithdrawalsCard({ id, games, onChanged }: { id: string; games: G
         if (stale) return
         setTeams(r.items)
         setCanEdit(r.canEdit)
+        if (r.undoSeconds) setUndoSeconds(r.undoSeconds)
         setLoaded(true)
       })
       .catch((e) => {
@@ -58,6 +69,14 @@ export function WithdrawalsCard({ id, games, onChanged }: { id: string; games: G
       stale = true
     }
   }, [id, open, reloadKey])
+
+  // O botão «Desfazer exclusão» desaparece sozinho quando acaba a janela.
+  useEffect(() => {
+    const left = Math.max(0, ...teams.map((t) => t.undoSecondsLeft ?? 0))
+    if (!open || left <= 0) return undefined
+    const timer = setTimeout(() => setReloadKey((k) => k + 1), (left + 1) * 1000)
+    return () => clearTimeout(timer)
+  }, [teams, open])
 
   const real = games.filter((g) => g.id)
   const game = real.find((g) => g.id === gameId) ?? null
@@ -76,6 +95,7 @@ export function WithdrawalsCard({ id, games, onChanged }: { id: string; games: G
     setPicked(null)
     setResult(null)
     setReason('')
+    setRule('')
     setKind('voluntary')
   }
 
@@ -92,16 +112,34 @@ export function WithdrawalsCard({ id, games, onChanged }: { id: string; games: G
     setError(null)
     setNotice(null)
     try {
-      const r = await admin.withdrawTeam(id, picked.id, { kind, reason, preview })
+      const r = await admin.withdrawTeam(id, picked.id, kind === 'excluded' ? { kind, reason, preview, rule } : { kind, reason, preview })
       if (preview) {
         setResult(r)
       } else {
-        setNotice(`${picked.name} saiu do torneio.`)
+        setNotice(kind === 'excluded'
+          ? `${picked.name} foi excluída. Tens ${undoSeconds} segundos para desfazer; só depois é que os jogadores são avisados.`
+          : `${picked.name} saiu do torneio.`)
         clearTeamForm()
         reloadAll()
       }
     } catch (e) {
       setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function undo(t: TournamentTeam) {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await admin.undoExclusion(id, t.id)
+      setNotice(`A exclusão de ${t.name} foi desfeita. Ninguém foi avisado.`)
+      reloadAll()
+    } catch (e) {
+      setError(errorMessage(e))
+      setReloadKey((k) => k + 1)
     } finally {
       setBusy(false)
     }
@@ -156,8 +194,23 @@ export function WithdrawalsCard({ id, games, onChanged }: { id: string; games: G
                     <li key={t.id} className="flex flex-wrap items-center gap-2">
                       <span className={t.withdrawn ? 'text-muted-foreground line-through' : ''}>{t.name}</span>
                       {t.withdrawn && t.withdrawnKind && (
-                        <span className="text-xs text-muted-foreground">Saiu — {KIND_TEXT[t.withdrawnKind]}: {t.withdrawnReason}</span>
+                        <span className="text-xs text-muted-foreground">
+                          Saiu — {KIND_TEXT[t.withdrawnKind]}: {t.withdrawnReason}
+                          {t.excludedRule ? ` (regra: ${t.excludedRule})` : ''}
+                        </span>
                       )}
+                      {t.contest && (
+                        <span className="text-xs text-muted-foreground">
+                          Contestação: {CONTEST_TEXT[t.contest.status]}
+                          {t.contest.decisionNote ? ` — «${t.contest.decisionNote}»` : ''}
+                        </span>
+                      )}
+                      {canEdit && t.withdrawnKind === 'excluded' && !!t.undoSecondsLeft && (
+                        <Button size="sm" variant="outline" disabled={busy} aria-label={`Desfazer exclusão de ${t.name}`} onClick={() => void undo(t)}>
+                          Desfazer exclusão
+                        </Button>
+                      )}
+                      <TeamMembers tournamentId={id} teamId={t.id} teamName={t.name} />
                       {canEdit && !t.withdrawn && (
                         <Button size="sm" variant="outline" aria-label={`Retirar ${t.name}`} onClick={() => { clearTeamForm(); setPicked(t) }}>Retirar</Button>
                       )}
@@ -170,12 +223,21 @@ export function WithdrawalsCard({ id, games, onChanged }: { id: string; games: G
                     <p className="text-sm font-medium">Retirar {picked.name}</p>
                     <div className="flex flex-col gap-1">
                       <label htmlFor="wKind" className="text-sm font-medium">Porquê sai</label>
-                      <select id="wKind" className={SELECT_CLASS} value={kind} onChange={(e) => { setKind(e.target.value as 'voluntary' | 'manager'); setResult(null) }}>
+                      <select id="wKind" className={SELECT_CLASS} value={kind} onChange={(e) => { setKind(e.target.value as 'voluntary' | 'manager' | 'excluded'); setResult(null) }}>
                         <option value="voluntary">{KIND_TEXT.voluntary} (sem reembolso)</option>
                         <option value="manager">{KIND_TEXT.manager} (por incumprimento)</option>
+                        <option value="excluded">{KIND_TEXT.excluded}</option>
                       </select>
                     </div>
-                    {kind === 'manager' && (
+                    {kind === 'excluded' && (
+                      <>
+                        <Alert kind="info">
+                          Os jogadores da equipa só são avisados (push, app e email) passados {undoSeconds} segundos; até lá podes desfazer. Depois disso só por contestação.
+                        </Alert>
+                        <Field label="Regra violada (opcional)" maxLength={200} value={rule} onChange={(e) => setRule(e.target.value)} />
+                      </>
+                    )}
+                    {(kind === 'manager' || kind === 'excluded') && (
                       <Alert kind="info">
                         Se o motivo não for válido, a equipa tem direito a reembolso e és tu que tens de a reembolsar.
                       </Alert>

@@ -19,6 +19,7 @@ public sealed class TournamentRow
     public string? SuspensionReason { get; set; }
     public DateTime? RegistrationOpensAt { get; set; }
     public bool HasCover { get; set; }
+    public Guid? CoverKey { get; set; }
     public DateTime RegistrationClosesAt { get; set; }
     public DateOnly StartsOn { get; set; }
     public DateOnly EndsOn { get; set; }
@@ -101,7 +102,8 @@ public sealed record TournamentSummaryDto(
     string? SuspensionReason = null,
     DateTime? RegistrationOpensAt = null,
     bool HasCover = false,
-    int MinTeams = 2);
+    int MinTeams = 2,
+    Guid? CoverKey = null);
 
 public sealed record TournamentPageDto(
     IReadOnlyList<TournamentSummaryDto> Items, int Total, int Page, int PageSize);

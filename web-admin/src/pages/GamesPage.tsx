@@ -295,6 +295,9 @@ export default function GamesPage() {
             </p>
             {!status.generated && !status.eligible && status.blockedMessage && <p className="mt-2 text-sm">{status.blockedMessage}</p>}
             {!status.canEdit && <p className="mt-2 text-sm text-muted-foreground">Só o gestor do clube gera e publica os jogos.</p>}
+            {status.tournament.status === 'registration_closed' && !status.published && (
+              <p className="mt-2 text-sm">O torneio só passa a «A decorrer» quando os jogos estiverem gerados e publicados.</p>
+            )}
           </Card>
 
           <DurationsCard key={`${id}-${status.durationsLocked}`} id={id} status={status} onSaved={reload} />

@@ -1578,4 +1578,126 @@ public class TournamentDraftHttpTests : IAsyncLifetime
         // tarde demais para responder
         Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(HttpMethod.Post, deadline, admin, new { hours = 24 })).StatusCode);
     }
+
+    // ---------- 14j: capa de um torneio já publicado ----------
+
+    [PgFact]
+    public async Task The_manager_changes_and_removes_the_cover_of_a_published_tournament_and_it_is_audited()
+    {
+        var m = await SessionAsync("manager");
+        var admin = await SessionAsync("admin");
+        var other = await SessionAsync("manager");
+        var clubId = await ScalarAsync<Guid>("SELECT club_id FROM staff_users WHERE id = @Id", new { m.Id });
+        var t = await Seed.TournamentAsync(_db.Source, club: clubId, name: "Torneio Publicado Com Capa");
+        var url = $"/api/v1/staff/club-tournaments/{t}/cover";
+        var storage = _factory!.Services.GetRequiredService<IImageStorage>();
+
+        var up = await RawAsync(HttpMethod.Put, url, m, Png(2400, 1200));
+        Assert.Equal(HttpStatusCode.OK, up.StatusCode);
+        var key1 = (await JsonOf(up)).GetProperty("coverKey").GetGuid();
+        Assert.NotNull(await storage.ReadAsync($"cover_{key1:N}.webp", default));
+        Assert.Equal(HttpStatusCode.OK, (await RawAsync(HttpMethod.Get, url + "?size=thumb", admin)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await RawAsync(HttpMethod.Get, url, other)).StatusCode);
+
+        var again = await RawAsync(HttpMethod.Put, url, m, Png());
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        var key2 = (await JsonOf(again)).GetProperty("coverKey").GetGuid();
+        Assert.NotEqual(key1, key2);
+        Assert.Null(await storage.ReadAsync($"cover_{key1:N}.webp", default));
+        Assert.Null(await storage.ReadAsync($"cover_{key1:N}_thumb.webp", default));
+
+        var del = await RawAsync(HttpMethod.Delete, url, m);
+        Assert.Equal(HttpStatusCode.OK, del.StatusCode);
+        Assert.False((await JsonOf(del)).GetProperty("hasCover").GetBoolean());
+        Assert.Null(await storage.ReadAsync($"cover_{key2:N}.webp", default));
+        Assert.Equal(HttpStatusCode.NotFound, (await RawAsync(HttpMethod.Delete, url, m)).StatusCode);
+
+        // ninguém é avisado por mudar a capa
+        Assert.Equal(0, await ScalarAsync<int>("SELECT count(*)::int FROM notifications"));
+        var actions = (await JsonOf(await SendAsync(HttpMethod.Get, $"/api/v1/staff/audit?clubId={clubId}&limit=200", admin)))
+            .GetProperty("items").EnumerateArray().Select(x => x.GetProperty("action").GetString()).ToList();
+        Assert.Equal(2, actions.Count(a => a == "tournament.cover_set"));
+        Assert.Contains("tournament.cover_removed", actions);
+    }
+
+    [PgFact]
+    public async Task The_cover_of_a_published_tournament_is_closed_to_admins_other_clubs_and_finished_or_suspended_tournaments()
+    {
+        var m = await SessionAsync("manager");
+        var clubId = await ScalarAsync<Guid>("SELECT club_id FROM staff_users WHERE id = @Id", new { m.Id });
+        var t = await Seed.TournamentAsync(_db.Source, club: clubId, name: "Torneio Com Regras");
+        var url = $"/api/v1/staff/club-tournaments/{t}/cover";
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await RawAsync(HttpMethod.Put, url, await SessionAsync("admin"), Png())).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await RawAsync(HttpMethod.Put, url, await SessionAsync("manager"), Png())).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await RawAsync(HttpMethod.Put, url, m, System.Text.Encoding.UTF8.GetBytes("não é imagem"))).StatusCode);
+
+        await SqlAsync("UPDATE tournaments SET suspended_at = now(), suspended_by = @By, suspension_reason = 'teste' WHERE id = @T", new { T = t, By = m.Id });
+        Assert.Equal(HttpStatusCode.Conflict, (await RawAsync(HttpMethod.Put, url, m, Png())).StatusCode);
+
+        await SqlAsync("UPDATE tournaments SET suspended_at = NULL, suspended_by = NULL, suspension_reason = NULL, status = 'finished' WHERE id = @T", new { T = t });
+        Assert.Equal(HttpStatusCode.Conflict, (await RawAsync(HttpMethod.Put, url, m, Png())).StatusCode);
+        Assert.Null(await ScalarAsync<Guid?>("SELECT cover_key FROM tournaments WHERE id = @T", new { T = t }));
+    }
+
+    // ---------- 15a: jogadores de cada equipa ----------
+
+    [PgFact]
+    public async Task The_manager_and_the_admin_see_the_players_of_a_team_and_every_view_is_audited()
+    {
+        var m = await SessionAsync("manager");
+        var admin = await SessionAsync("admin");
+        var other = await SessionAsync("manager");
+        var club = await ScalarAsync<Guid>("SELECT club_id FROM staff_users WHERE id = @Id", new { m.Id });
+        var t = await Seed.TournamentAsync(_db.Source, club: club, name: "Torneio Com Jogadores");
+        var leader = await Seed.UserAsync(_db.Source, gender: "female", age: 40, displayName: "Ana Líder");
+        var team = await Seed.TeamAsync(_db.Source, t, host: leader, name: "Equipa Dos Jogadores");
+        var young = await Seed.UserAsync(_db.Source, gender: "male", age: 17, displayName: "Rui Júnior");
+        await Seed.MemberAsync(_db.Source, team, t, young, paid: true);
+        var url = $"/api/v1/staff/club-tournaments/{t}/teams/{team}/members";
+
+        var res = await JsonOf(await SendAsync(HttpMethod.Get, url, m));
+        var members = res.GetProperty("members").EnumerateArray().ToList();
+        Assert.Equal(2, members.Count);
+        Assert.Equal("Ana Líder", members[0].GetProperty("name").GetString());
+        Assert.True(members[0].GetProperty("isLeader").GetBoolean());
+        Assert.Equal(40, members[0].GetProperty("age").GetInt32());
+        Assert.Equal("female", members[0].GetProperty("gender").GetString());
+        Assert.Equal("Rui Júnior", members[1].GetProperty("name").GetString());
+        Assert.False(members[1].GetProperty("isLeader").GetBoolean());
+        Assert.Equal(17, members[1].GetProperty("age").GetInt32());
+        Assert.True(members[1].GetProperty("paid").GetBoolean());
+        Assert.False(res.GetProperty("team").GetProperty("withdrawn").GetBoolean());
+        Assert.False(members[0].TryGetProperty("email", out _));
+        Assert.False(members[0].TryGetProperty("birthDate", out _));
+
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Get, url, admin)).StatusCode);
+        Assert.Equal(2, await ScalarAsync<int>(
+            "SELECT count(*)::int FROM staff_audit_log WHERE action = 'team.members_viewed' AND target_id = @T AND club_id = @C",
+            new { T = team.ToString(), C = club }));
+
+        Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(HttpMethod.Get, url, other)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await NewClient().GetAsync(url)).StatusCode);
+        var elsewhere = await Seed.TournamentAsync(_db.Source, club: club, name: "Outro Torneio");
+        Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(HttpMethod.Get, $"/api/v1/staff/club-tournaments/{elsewhere}/teams/{team}/members", m)).StatusCode);
+    }
+
+    [PgFact]
+    public async Task A_withdrawn_team_is_still_listed_with_its_reason()
+    {
+        var m = await SessionAsync("manager");
+        var club = await ScalarAsync<Guid>("SELECT club_id FROM staff_users WHERE id = @Id", new { m.Id });
+        var t = await Seed.TournamentAsync(_db.Source, club: club, name: "Torneio Com Saidas");
+        var team = await Seed.TeamAsync(_db.Source, t, host: await Seed.UserAsync(_db.Source), name: "Equipa Que Saiu");
+        await SqlAsync(
+            "UPDATE teams SET withdrawn_at = now(), withdrawn_kind = 'manager', withdrawn_reason = 'Faltou ao calendário' WHERE id = @T", new { T = team });
+
+        var res = await JsonOf(await SendAsync(HttpMethod.Get, $"/api/v1/staff/club-tournaments/{t}/teams", m));
+        var item = res.GetProperty("teams").EnumerateArray().Single();
+        Assert.True(item.GetProperty("withdrawn").GetBoolean());
+        Assert.Equal("Faltou ao calendário", item.GetProperty("withdrawnReason").GetString());
+
+        var members = await JsonOf(await SendAsync(HttpMethod.Get, $"/api/v1/staff/club-tournaments/{t}/teams/{team}/members", m));
+        Assert.True(members.GetProperty("team").GetProperty("withdrawn").GetBoolean());
+    }
 }

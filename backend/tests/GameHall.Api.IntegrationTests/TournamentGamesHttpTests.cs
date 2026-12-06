@@ -5,6 +5,7 @@ using Dapper;
 using GameHall.Api.Infrastructure.Email;
 using GameHall.Api.Infrastructure.Security;
 using GameHall.Api.Modules.Auth;
+using GameHall.Api.Modules.Notifications;
 using GameHall.Api.Modules.Staff;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -867,5 +868,249 @@ public class TournamentGamesHttpTests : IAsyncLifetime
         Assert.Equal(0, await ScalarAsync<int>("SELECT count(*)::int FROM tie_decisions WHERE tournament_id = @T", new { T = t }));
         Assert.Equal(1, await ScalarAsync<int>(
             "SELECT count(*)::int FROM staff_audit_log WHERE target_id = @T AND action = 'standings.tie_cleared'", new { T = t.ToString() }));
+    }
+
+    // ---------- 15b: equipa excluída por violar as regras (com 30 s para desfazer) ----------
+
+    private static string Undo(Guid t, Guid team) => Base(t) + $"/teams/{team}/exclusion/undo";
+
+    private async Task<(Who Manager, Guid Tournament, Guid Team)> ExcludedTeamAsync()
+    {
+        var m = await SessionAsync("manager");
+        var t = await ClosedTournamentAsync(m, 4);
+        await SendAsync(HttpMethod.Post, Base(t) + "/generation", m, LeagueSpec());
+        var team = await TeamIdAsync(t, "Equipa 1");
+        await SqlAsync(
+            "UPDATE games SET status = 'finished', home_goals = 2, away_goals = 0 "
+            + "WHERE id = (SELECT id FROM games WHERE tournament_id = @T AND (home_team_id = @X OR away_team_id = @X) LIMIT 1)",
+            new { T = t, X = team });
+        var res = await SendAsync(HttpMethod.Post, Withdraw(t, team), m,
+            new { kind = "excluded", reason = "Jogador inscrito em duas equipas", rule = "Regra 4" });
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.False(string.IsNullOrEmpty((await JsonOf(res)).GetProperty("refundNotice").GetString()));
+        return (m, t, team);
+    }
+
+    [PgFact]
+    public async Task An_excluded_team_is_annulled_audited_and_its_players_are_only_told_after_the_undo_window()
+    {
+        var (_, t, team) = await ExcludedTeamAsync();
+        // As equipas do teste não têm jogadores: junta dois para receberem o aviso.
+        var p1 = await Seed.UserAsync(_db.Source);
+        var p2 = await Seed.UserAsync(_db.Source);
+        await Seed.MemberAsync(_db.Source, team, t, p1);
+        await Seed.MemberAsync(_db.Source, team, t, p2);
+
+        Assert.Equal("excluded", await ScalarAsync<string>("SELECT withdrawn_kind FROM teams WHERE id = @X", new { X = team }));
+        Assert.Equal("Regra 4", await ScalarAsync<string>("SELECT excluded_rule FROM teams WHERE id = @X", new { X = team }));
+        Assert.Equal(3, await ScalarAsync<int>(
+            "SELECT count(*)::int FROM games WHERE tournament_id = @T AND status = 'cancelled' AND annulled_at IS NOT NULL AND (home_team_id = @X OR away_team_id = @X)",
+            new { T = t, X = team }));
+        Assert.Equal(1, await ScalarAsync<int>(
+            "SELECT count(*)::int FROM staff_audit_log WHERE target_id = @T AND action = 'team.excluded'", new { T = team.ToString() }));
+
+        // Dentro da janela ninguém é avisado.
+        Assert.Equal(0, await TeamExclusionNotices.NotifyDueAsync(_db.Source, CancellationToken.None));
+        Assert.Equal(0, await ScalarAsync<int>("SELECT count(*)::int FROM notifications WHERE type = 'team_excluded'"));
+
+        // Passada a janela, os membros recebem o aviso (uma só vez).
+        await SqlAsync("UPDATE teams SET withdrawn_at = now() - interval '1 minute' WHERE id = @X", new { X = team });
+        Assert.Equal(1, await TeamExclusionNotices.NotifyDueAsync(_db.Source, CancellationToken.None));
+        Assert.Equal(2, await ScalarAsync<int>(
+            "SELECT count(*)::int FROM notifications n JOIN team_members m ON m.user_id = n.user_id WHERE n.type = 'team_excluded' AND m.team_id = @X",
+            new { X = team }));
+        Assert.Contains("Regra violada: Regra 4", await ScalarAsync<string>("SELECT data->>'message' FROM notifications WHERE type = 'team_excluded' LIMIT 1"));
+        Assert.Equal(0, await TeamExclusionNotices.NotifyDueAsync(_db.Source, CancellationToken.None));
+    }
+
+    [PgFact]
+    public async Task The_manager_can_undo_an_exclusion_inside_the_window_and_nobody_is_told()
+    {
+        var (m, t, team) = await ExcludedTeamAsync();
+
+        var res = await SendAsync(HttpMethod.Post, Undo(t, team), m);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.False(await ScalarAsync<bool>("SELECT withdrawn_at IS NOT NULL FROM teams WHERE id = @X", new { X = team }));
+        Assert.Equal(0, await ScalarAsync<int>("SELECT count(*)::int FROM games WHERE tournament_id = @T AND status = 'cancelled'", new { T = t }));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT count(*)::int FROM games WHERE tournament_id = @T AND status = 'finished' AND home_goals = 2", new { T = t }));
+        Assert.Equal(1, await ScalarAsync<int>(
+            "SELECT count(*)::int FROM staff_audit_log WHERE target_id = @T AND action = 'team.exclusion_undone'", new { T = team.ToString() }));
+        Assert.Equal(0, await TeamExclusionNotices.NotifyDueAsync(_db.Source, CancellationToken.None));
+        Assert.Equal(0, await ScalarAsync<int>("SELECT count(*)::int FROM notifications WHERE type = 'team_excluded'"));
+
+        // Já não há nada para desfazer.
+        Assert.Equal("exclusion_undo_expired", (await JsonOf(await SendAsync(HttpMethod.Post, Undo(t, team), m))).GetProperty("code").GetString());
+    }
+
+    [PgFact]
+    public async Task Undoing_is_refused_after_the_window_if_a_game_changed_and_for_other_kinds_or_clubs()
+    {
+        var (m, t, team) = await ExcludedTeamAsync();
+
+        var changed = await ScalarAsync<Guid>("SELECT id FROM games WHERE tournament_id = @T AND status = 'cancelled' LIMIT 1", new { T = t });
+        await SqlAsync("UPDATE games SET admin_reason = 'mexido entretanto' WHERE id = @G", new { G = changed });
+        var conflict = await SendAsync(HttpMethod.Post, Undo(t, team), m);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Equal("exclusion_undo_conflict", (await JsonOf(conflict)).GetProperty("code").GetString());
+
+        var other = await SessionAsync("manager");
+        Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(HttpMethod.Post, Undo(t, team), other)).StatusCode);
+
+        await SqlAsync("UPDATE games SET admin_reason = 'Jogador inscrito em duas equipas' WHERE id = @G", new { G = changed });
+        await SqlAsync("UPDATE teams SET withdrawn_at = now() - interval '1 minute' WHERE id = @X", new { X = team });
+        var late = await SendAsync(HttpMethod.Post, Undo(t, team), m);
+        Assert.Equal("exclusion_undo_expired", (await JsonOf(late)).GetProperty("code").GetString());
+
+        var voluntary = await TeamIdAsync(t, "Equipa 2");
+        await SendAsync(HttpMethod.Post, Withdraw(t, voluntary), m, new { kind = "voluntary", reason = "Desistência" });
+        Assert.Equal("exclusion_undo_expired", (await JsonOf(await SendAsync(HttpMethod.Post, Undo(t, voluntary), m))).GetProperty("code").GetString());
+    }
+
+    // ---------- 15c-1: contestação da exclusão (líder) e decisão por dois admins ----------
+
+    private HttpClient PlayerClient(Guid userId)
+    {
+        var client = NewClient();
+        var tokens = _factory!.Services.GetRequiredService<TokenService>();
+        var (token, _) = tokens.CreateAccessToken(new User { Id = userId, Role = UserRole.Player }, true);
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    /// <summary>Equipa excluída com líder e outro jogador que pagaram, já com a janela de desfazer terminada e os membros avisados.</summary>
+    private async Task<(Guid Tournament, Guid Team, Guid Leader, Guid Other)> NotifiedExclusionAsync(bool paid = true)
+    {
+        var (_, t, team) = await ExcludedTeamAsync();
+        var leader = await Seed.UserAsync(_db.Source);
+        var other = await Seed.UserAsync(_db.Source);
+        await SqlAsync("UPDATE teams SET host_user_id = @L, payment_mode = 'split', share_cents = 500 WHERE id = @X", new { L = leader, X = team });
+        await Seed.MemberAsync(_db.Source, team, t, leader, paid: paid);
+        await Seed.MemberAsync(_db.Source, team, t, other, paid: paid);
+        await SqlAsync("UPDATE teams SET withdrawn_at = now() - interval '1 minute' WHERE id = @X", new { X = team });
+        Assert.Equal(1, await TeamExclusionNotices.NotifyDueAsync(_db.Source, CancellationToken.None));
+        return (t, team, leader, other);
+    }
+
+    [PgFact]
+    public async Task The_leader_contests_and_two_different_admins_decide_it_and_an_accepted_contest_records_the_refund()
+    {
+        var (t, team, leader, other) = await NotifiedExclusionAsync();
+        var asLeader = PlayerClient(leader);
+        var asOther = PlayerClient(other);
+        var url = $"/api/v1/teams/{team}/exclusion";
+
+        var state = await JsonOf(await asLeader.GetAsync(url));
+        Assert.True(state.GetProperty("canContest").GetBoolean());
+        Assert.True(state.GetProperty("pinned").GetBoolean());
+        Assert.Equal("Regra 4", state.GetProperty("rule").GetString());
+        Assert.False((await JsonOf(await asOther.GetAsync(url))).GetProperty("canContest").GetBoolean());
+
+        var contest = $"/api/v1/teams/{team}/contest";
+        var longText = "A exclusão foi injusta porque o jogador estava inscrito só numa equipa.";
+        Assert.Equal(HttpStatusCode.BadRequest, (await asLeader.PostAsJsonAsync(contest, new { message = "curto" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await asOther.PostAsJsonAsync(contest, new { message = longText })).StatusCode);
+        var admin1 = await SessionAsync("admin");
+        var admin2 = await SessionAsync("admin");
+        _email.Sent.Clear();
+        Assert.Equal(HttpStatusCode.Created, (await asLeader.PostAsJsonAsync(contest, new { message = longText })).StatusCode);
+        Assert.Contains(_email.Sent, e => e.Subject.Contains("contestação", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(HttpStatusCode.Conflict, (await asLeader.PostAsJsonAsync(contest, new { message = longText })).StatusCode);
+        Assert.Equal(1, await ScalarAsync<int>("SELECT count(*)::int FROM staff_audit_log WHERE action = 'team.contested' AND target_id = @T", new { T = team.ToString() }));
+        Assert.True((await JsonOf(await asLeader.GetAsync(url))).GetProperty("pinned").GetBoolean());
+
+        var list = await JsonOf(await SendAsync(HttpMethod.Get, "/api/v1/staff/team-contests?status=open", admin1));
+        var item = list.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("team").GetProperty("id").GetGuid() == team);
+        Assert.Equal("pending", item.GetProperty("status").GetString());
+        Assert.Equal(1000, item.GetProperty("refundCents").GetInt32());
+        var id = item.GetProperty("id").GetGuid();
+        var baseUrl = $"/api/v1/staff/team-contests/{id}";
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, baseUrl + "/propose", admin1, new { decision = "accept", note = "" })).StatusCode);
+        var noReauth = await SessionAsync("admin", reauth: false);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Post, baseUrl + "/propose", noReauth, new { decision = "accept", note = "Ok" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, baseUrl + "/propose", admin1, new { decision = "accept", note = "A exclusão não se justificava." })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await SendAsync(HttpMethod.Post, baseUrl + "/propose", admin2, new { decision = "reject", note = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Post, baseUrl + "/confirm", admin1)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Post, baseUrl + "/oppose", admin1)).StatusCode);
+
+        // O 2.º admin contraria: volta a pendente e a proposta desaparece.
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, baseUrl + "/oppose", admin2, new { note = "Quero rever" })).StatusCode);
+        Assert.Equal("pending", await ScalarAsync<string>("SELECT status FROM team_contests WHERE id = @I", new { I = id }));
+        Assert.Equal(HttpStatusCode.Conflict, (await SendAsync(HttpMethod.Post, baseUrl + "/confirm", admin1)).StatusCode);
+
+        // Agora o admin 2 propõe e o admin 1 confirma.
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, baseUrl + "/propose", admin2, new { decision = "accept", note = "Reconhecemos o erro." })).StatusCode);
+        var done = await SendAsync(HttpMethod.Post, baseUrl + "/confirm", admin1);
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        Assert.Equal(1000, (await JsonOf(done)).GetProperty("refundCents").GetInt32());
+
+        Assert.Equal("excluded", await ScalarAsync<string>("SELECT withdrawn_kind FROM teams WHERE id = @X", new { X = team }));
+        Assert.Equal(1000, await ScalarAsync<int>("SELECT amount_cents FROM refunds_due WHERE team_id = @X AND status = 'pending'", new { X = team }));
+        Assert.Equal(2, await ScalarAsync<int>(
+            "SELECT count(*)::int FROM notifications n JOIN team_members m ON m.user_id = n.user_id AND m.team_id = @X WHERE n.type = 'team_contest_decided'", new { X = team }));
+        Assert.Contains("aceite", await ScalarAsync<string>("SELECT data->>'message' FROM notifications WHERE type = 'team_contest_decided' LIMIT 1"));
+        foreach (var action in new[] { "team.contest_proposed", "team.contest_proposal_opposed", "team.contest_accepted" })
+        {
+            Assert.True(await ScalarAsync<int>("SELECT count(*)::int FROM staff_audit_log WHERE action = @A AND target_id = @T", new { A = action, T = team.ToString() }) >= 1, action);
+        }
+
+        var after = await JsonOf(await asLeader.GetAsync(url));
+        Assert.False(after.GetProperty("pinned").GetBoolean());
+        Assert.Equal("accepted", after.GetProperty("contest").GetProperty("status").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, (await SendAsync(HttpMethod.Post, baseUrl + "/confirm", admin2)).StatusCode);
+
+        // O gestor vê o estado da contestação na lista de equipas.
+        var roster = await JsonOf(await SendAsync(HttpMethod.Get, $"/api/v1/staff/club-tournaments/{t}/roster", admin1));
+        Assert.Equal("accepted", roster.GetProperty("items").EnumerateArray()
+            .Single(i => i.GetProperty("id").GetGuid() == team).GetProperty("contest").GetProperty("status").GetString());
+    }
+
+    [PgFact]
+    public async Task A_rejected_contest_keeps_the_exclusion_without_a_refund()
+    {
+        var (_, team, leader, _) = await NotifiedExclusionAsync();
+        var asLeader = PlayerClient(leader);
+        await asLeader.PostAsJsonAsync($"/api/v1/teams/{team}/contest", new { message = "Peço que revejam a exclusão da nossa equipa, por favor." });
+        var admin1 = await SessionAsync("admin");
+        var admin2 = await SessionAsync("admin");
+        var id = await ScalarAsync<Guid>("SELECT id FROM team_contests WHERE team_id = @X", new { X = team });
+        await SendAsync(HttpMethod.Post, $"/api/v1/staff/team-contests/{id}/propose", admin1, new { decision = "reject", note = "A regra foi mesmo violada." });
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/v1/staff/team-contests/{id}/confirm", admin2)).StatusCode);
+
+        Assert.Equal("rejected", await ScalarAsync<string>("SELECT status FROM team_contests WHERE id = @I", new { I = id }));
+        Assert.Equal(0, await ScalarAsync<int>("SELECT count(*)::int FROM refunds_due WHERE team_id = @X", new { X = team }));
+        Assert.Contains("rejeitada", await ScalarAsync<string>("SELECT data->>'message' FROM notifications WHERE type = 'team_contest_decided' LIMIT 1"));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT count(*)::int FROM staff_audit_log WHERE action = 'team.contest_rejected' AND target_id = @T", new { T = team.ToString() }));
+    }
+
+    [PgFact]
+    public async Task Declining_a_late_or_unpaid_exclusion_cannot_be_contested()
+    {
+        var (_, team, leader, other) = await NotifiedExclusionAsync();
+        var asLeader = PlayerClient(leader);
+        var msg = "Peço que revejam a exclusão da nossa equipa, por favor.";
+
+        // Recusar contestar: o aviso fixo sai e já não se contesta.
+        Assert.Equal(HttpStatusCode.Forbidden, (await PlayerClient(other).PostAsync($"/api/v1/teams/{team}/contest/decline", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await asLeader.PostAsync($"/api/v1/teams/{team}/contest/decline", null)).StatusCode);
+        var state = await JsonOf(await asLeader.GetAsync($"/api/v1/teams/{team}/exclusion"));
+        Assert.False(state.GetProperty("pinned").GetBoolean());
+        Assert.False(state.GetProperty("canContest").GetBoolean());
+        Assert.Equal(HttpStatusCode.Conflict, (await asLeader.PostAsJsonAsync($"/api/v1/teams/{team}/contest", new { message = msg })).StatusCode);
+
+        // Passados 7 dias já não se contesta.
+        var (_, late, lateLeader, _) = await NotifiedExclusionAsync();
+        await SqlAsync("UPDATE teams SET withdrawn_at = now() - interval '8 days' WHERE id = @X", new { X = late });
+        var lateState = await JsonOf(await PlayerClient(lateLeader).GetAsync($"/api/v1/teams/{late}/exclusion"));
+        Assert.False(lateState.GetProperty("canContest").GetBoolean());
+        Assert.False(lateState.GetProperty("pinned").GetBoolean());
+        Assert.Equal(HttpStatusCode.Conflict, (await PlayerClient(lateLeader).PostAsJsonAsync($"/api/v1/teams/{late}/contest", new { message = msg })).StatusCode);
+
+        // Equipa em que ninguém pagou: não há contestação.
+        var (_, free, freeLeader, _) = await NotifiedExclusionAsync(paid: false);
+        var freeState = await JsonOf(await PlayerClient(freeLeader).GetAsync($"/api/v1/teams/{free}/exclusion"));
+        Assert.False(freeState.GetProperty("canContest").GetBoolean());
+        Assert.False(freeState.GetProperty("pinned").GetBoolean());
+        Assert.Equal(HttpStatusCode.Conflict, (await PlayerClient(freeLeader).PostAsJsonAsync($"/api/v1/teams/{free}/contest", new { message = msg })).StatusCode);
     }
 }

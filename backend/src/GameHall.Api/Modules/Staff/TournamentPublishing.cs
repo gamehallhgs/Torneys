@@ -173,6 +173,18 @@ public static class TournamentPublishEndpoints
         public int Paid { get; set; }
         public string State { get; set; } = "";
         public DateTime CreatedAt { get; set; }
+        public DateTime? WithdrawnAt { get; set; }
+        public string? WithdrawnReason { get; set; }
+    }
+
+    private sealed class MemberRow
+    {
+        public string DisplayName { get; set; } = "";
+        public DateOnly BirthDate { get; set; }
+        public string? Gender { get; set; }
+        public bool IsLeader { get; set; }
+        public bool Paid { get; set; }
+        public DateTime JoinedAt { get; set; }
     }
 
     private const string PublishedSelect =
@@ -306,7 +318,7 @@ public static class TournamentPublishEndpoints
                             WHEN x.reserved_at IS NOT NULL THEN 'reserved'
                             WHEN x.closed_at IS NOT NULL THEN 'queued'
                             ELSE 'forming' END AS state,
-                       x.created_at
+                       x.created_at, x.withdrawn_at, x.withdrawn_reason
                 FROM teams x
                 LEFT JOIN users u ON u.id = x.host_user_id
                 WHERE x.tournament_id = @Id
@@ -316,7 +328,71 @@ public static class TournamentPublishEndpoints
             return Results.Ok(new
             {
                 tournament = ToDto(t),
-                teams = teams.Select(x => new { x.Id, x.Name, x.ColorHex, x.IsDemo, x.LeaderName, x.Players, x.Paid, x.State, x.CreatedAt }),
+                teams = teams.Select(x => new { x.Id, x.Name, x.ColorHex, x.IsDemo, x.LeaderName, x.Players, x.Paid, x.State, x.CreatedAt, Withdrawn = x.WithdrawnAt != null, x.WithdrawnReason }),
+            });
+        }).RequireAuthorization(StaffSessionService.PolicyAny);
+
+        // 15a: os jogadores de uma equipa (nome, idade, género, papel, pagou). O gestor só vê as equipas do seu clube;
+        // o admin vê as de todos. Cada consulta fica na auditoria (são dados de pessoas).
+        g.MapGet("/club-tournaments/{id:guid}/teams/{teamId:guid}/members", async (
+            Guid id, Guid teamId, HttpContext ctx, NpgsqlDataSource db, StaffAudit audit, TimeProvider clock, CancellationToken ct) =>
+        {
+            var role = StaffScope.RoleOf(ctx.User);
+            if (role is not ("admin" or "manager"))
+            {
+                return StaffErrors.NotFound.ToResult();
+            }
+
+            var club = role == "admin" ? (Guid?)null : StaffScope.ClubIdOf(ctx.User);
+            if (role == "manager" && club is null)
+            {
+                return StaffErrors.NotFound.ToResult();
+            }
+
+            await using var conn = await db.OpenConnectionAsync(ct);
+            await using var tx = await conn.BeginTransactionAsync(ct);
+            var t = await conn.QuerySingleOrDefaultAsync<PublishedRow>(new CommandDefinition(
+                PublishedSelect + "\nWHERE t.id = @Id AND t.status <> 'draft' AND (@Club::uuid IS NULL OR t.club_id = @Club)",
+                new { Id = id, Club = club }, transaction: tx, cancellationToken: ct));
+            if (t is null)
+            {
+                return DraftErrors.NotFound.ToResult();
+            }
+
+            var team = await conn.QuerySingleOrDefaultAsync<TeamRow>(new CommandDefinition(
+                """
+                SELECT x.id, x.name, x.color_hex, x.is_demo, x.withdrawn_at, x.withdrawn_reason
+                FROM teams x WHERE x.id = @Team AND x.tournament_id = @Id
+                """,
+                new { Team = teamId, Id = id }, transaction: tx, cancellationToken: ct));
+            if (team is null)
+            {
+                return DraftErrors.NotFound.ToResult();
+            }
+
+            var members = (await conn.QueryAsync<MemberRow>(new CommandDefinition(
+                """
+                SELECT u.display_name, u.birth_date, u.gender, (m.user_id = x.host_user_id) AS is_leader,
+                       (m.paid_at IS NOT NULL) AS paid, m.joined_at
+                FROM team_members m
+                JOIN teams x ON x.id = m.team_id
+                JOIN users u ON u.id = m.user_id
+                WHERE m.team_id = @Team
+                ORDER BY (m.user_id = x.host_user_id) DESC, m.joined_at, u.display_name
+                """,
+                new { Team = teamId }, transaction: tx, cancellationToken: ct))).ToList();
+
+            await audit.AppendAsync(conn, tx, audit.ActorOf(ctx),
+                new AuditEntry("team.members_viewed", "team", teamId.ToString(), ClubId: t.ClubId,
+                    After: new { tournament = t.Name, team = team.Name, players = members.Count }), ct);
+            await tx.CommitAsync(ct);
+
+            var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+            static int AgeOn(DateOnly birth, DateOnly day) => day.Year - birth.Year - (day < birth.AddYears(day.Year - birth.Year) ? 1 : 0);
+            return Results.Ok(new
+            {
+                team = new { team.Id, team.Name, Withdrawn = team.WithdrawnAt != null, team.WithdrawnReason },
+                members = members.Select(m => new { Name = m.DisplayName, Age = AgeOn(m.BirthDate, today), m.Gender, m.IsLeader, m.Paid, m.JoinedAt }),
             });
         }).RequireAuthorization(StaffSessionService.PolicyAny);
     }

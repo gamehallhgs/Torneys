@@ -59,8 +59,12 @@ public sealed class NotificationDispatcher(
     }
 
     /// <summary>Uma volta (também usada pelos testes). Devolve quantos push e emails foram tentados.</summary>
-    public async Task<(int Pushes, int Emails)> RunOnceAsync(CancellationToken ct) =>
-        (await DispatchPushAsync(ct), await DispatchEmailAsync(ct));
+    public async Task<(int Pushes, int Emails)> RunOnceAsync(CancellationToken ct)
+    {
+        // 15b: os avisos de exclusão de equipa só nascem passada a janela em que o gestor ainda pode desfazer.
+        await TeamExclusionNotices.NotifyDueAsync(db, ct);
+        return (await DispatchPushAsync(ct), await DispatchEmailAsync(ct));
+    }
 
     private async Task<List<Claimed>> ClaimAsync(string column, string[] types, CancellationToken ct)
     {
@@ -215,7 +219,7 @@ public sealed class NotificationDispatcher(
 
             var (title, message) = TitleAndMessage(t.Data);
             var isTournamentNotice = t.Type is NotificationTypes.TournamentSuspended or NotificationTypes.TournamentResumed
-                or NotificationTypes.TournamentCancelled;
+                or NotificationTypes.TournamentCancelled or NotificationTypes.TeamExcluded or NotificationTypes.TeamContestDecided;
             var teamName = isTournamentNotice ? TournamentName(t.Data) : TeamName(t.Data);
             if (title is null || message is null || teamName is null)
             {

@@ -290,3 +290,74 @@ test('desempate: mostra os melhores classificados e as decisões, que se podem d
   await user.click(decisions.getByRole('button', { name: 'Desfazer decisão Águias, Bravos' }))
   expect(api.of(`DELETE ${T}/standings/decisions/d1`)).toHaveLength(1)
 })
+
+test('15a: «Ver jogadores» só carrega ao clicar e mostra nome, idade, género, papel e pagamento', async () => {
+  const api = base({
+    [`GET ${T}/teams/c/members`]: () => ok({
+      team: { id: 'c', name: 'Cometas', withdrawn: true, withdrawnReason: 'Pediu para sair' },
+      members: [
+        { name: 'Ana Líder', age: 40, gender: 'female', isLeader: true, paid: true, joinedAt: '2026-11-01T10:00:00Z' },
+        { name: 'Rui Júnior', age: 17, gender: 'male', isLeader: false, paid: false, joinedAt: '2026-11-02T10:00:00Z' },
+      ],
+    }),
+  })
+  const user = userEvent.setup()
+  renderApp('/torneios/t1/jogos')
+
+  const card = await openCard(user)
+  expect(api.of(`GET ${T}/teams/c/members`)).toHaveLength(0)
+  await user.click(card.getByRole('button', { name: 'Ver jogadores de Cometas' }))
+  const box = within(await screen.findByLabelText('Jogadores de Cometas'))
+  expect(box.getByText('Saiu')).toBeInTheDocument()
+  expect(box.getByText('Motivo: Pediu para sair')).toBeInTheDocument()
+  expect(box.getByText('Ana Líder')).toBeInTheDocument()
+  expect(box.getByText('Líder')).toBeInTheDocument()
+  expect(box.getByText('Feminino')).toBeInTheDocument()
+  expect(box.getByText('17')).toBeInTheDocument()
+  expect(box.getAllByText('Sim')).toHaveLength(1)
+  expect(api.of(`GET ${T}/teams/c/members`)).toHaveLength(1)
+})
+
+
+test('15b: excluir uma equipa por violar as regras avisa do tempo para desfazer e envia a regra', async () => {
+  const plan = { changes: [{ gameId: 'g1', matchNumber: 1, kind: 'admin_win', winnerTeamId: 'b', winnerName: 'Bravos' }], fills: [], notes: [] }
+  const api = base({
+    [`POST ${T}/teams/a/withdraw`]: () => ok({ preview: true, team: { id: 'a', name: 'Águias' }, plan, refundNotice: 'Se o motivo não for válido, a equipa tem direito a reembolso.' }),
+  })
+  const user = userEvent.setup()
+  renderApp('/torneios/t1/jogos')
+
+  const card = await openCard(user)
+  await user.click(await card.findByRole('button', { name: 'Retirar Águias' }))
+  await user.selectOptions(card.getByLabelText('Porquê sai'), 'excluded')
+  expect(card.getByText(/passados 30 segundos/)).toBeInTheDocument()
+  expect(card.getByText(/és tu que tens de a reembolsar/)).toBeInTheDocument()
+  await user.type(card.getByLabelText('Regra violada (opcional)'), 'Regra 4')
+  await user.type(card.getByLabelText('Motivo'), 'Jogador inscrito em duas equipas')
+  await user.click(card.getByRole('button', { name: 'Ver o que muda' }))
+  await card.findByText('Jogo 1: vitória administrativa (1–0) para Bravos')
+  expect(api.of(`POST ${T}/teams/a/withdraw`)[0].body).toEqual({
+    kind: 'excluded', reason: 'Jogador inscrito em duas equipas', preview: true, rule: 'Regra 4',
+  })
+})
+
+test('15b: a equipa excluída mostra «Desfazer exclusão» enquanto dura a janela e o gestor desfaz', async () => {
+  const excluded = team('c', 'Cometas', {
+    withdrawn: true, withdrawnKind: 'excluded', withdrawnReason: 'Regras', withdrawnAt: '2026-12-05T10:00:00Z', excludedRule: 'Regra 4', undoSecondsLeft: 20,
+  })
+  const api = mockApi({
+    [`GET ${B}/session`]: () => ok(sessionOf('active')),
+    [`GET ${T}/generation`]: () => ok(status()),
+    [`GET ${T}/games`]: () => ok({ published: true, items: GAMES }),
+    [`GET ${T}/roster`]: () => ok({ canEdit: true, undoSeconds: 30, items: [team('a', 'Águias'), excluded] }),
+    [`POST ${T}/teams/c/exclusion/undo`]: () => ok({ teamId: 'c', undone: true, gamesRestored: 2 }),
+  })
+  const user = userEvent.setup()
+  renderApp('/torneios/t1/jogos')
+
+  const card = await openCard(user)
+  expect(await card.findByText(/Excluída por violar as regras: Regras \(regra: Regra 4\)/)).toBeInTheDocument()
+  await user.click(card.getByRole('button', { name: 'Desfazer exclusão de Cometas' }))
+  expect(await card.findByText(/A exclusão de Cometas foi desfeita/)).toBeInTheDocument()
+  expect(api.of(`POST ${T}/teams/c/exclusion/undo`)).toHaveLength(1)
+})

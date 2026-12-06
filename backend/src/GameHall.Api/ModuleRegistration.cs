@@ -145,6 +145,7 @@ public static class ModuleRegistration
         app.MapVotingEndpoints();
         app.MapGeoEndpoints();
         app.MapTeamEndpoints();
+        app.MapTeamContestEndpoints();
         app.MapDateConfirmationEndpoints();
         app.MapNotificationEndpoints();
         return app;

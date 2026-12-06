@@ -4,9 +4,11 @@ import '../../core/auth_scope.dart';
 
 /// Capa do torneio (imagem protegida: precisa do token da sessão). Se falhar a carregar, não mostra nada.
 class TournamentCover extends StatelessWidget {
-  const TournamentCover({super.key, required this.tournamentId, this.thumb = false, this.height = 140});
+  const TournamentCover({super.key, required this.tournamentId, this.version, this.thumb = false, this.height = 140});
 
   final String tournamentId;
+  /// Chave da capa atual (muda ao trocar a imagem, para não ficar a antiga em cache).
+  final String? version;
   final bool thumb;
   final double height;
 
@@ -14,7 +16,8 @@ class TournamentCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final api = AuthScope.of(context).api;
     final token = api.accessToken;
-    final url = '${api.baseUrl}/api/v1/tournaments/$tournamentId/cover${thumb ? '?size=thumb' : ''}';
+    final query = [if (thumb) 'size=thumb', if (version != null) 'v=$version'].join('&');
+    final url = '${api.baseUrl}/api/v1/tournaments/$tournamentId/cover${query.isEmpty ? '' : '?$query'}';
     return ClipRRect(
       borderRadius: BorderRadius.circular(14),
       child: SizedBox(

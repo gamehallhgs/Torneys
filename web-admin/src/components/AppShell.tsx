@@ -21,6 +21,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           { to: '/reembolsos', label: 'Reembolsos', end: false },
           { to: '/auditoria', label: 'Auditoria', end: false },
           { to: '/pedidos', label: 'Pedidos', end: false },
+          { to: '/contestacoes', label: 'Contestações', end: false },
           { to: '/definicoes', label: 'Definições', end: false },
         ]
       : []),

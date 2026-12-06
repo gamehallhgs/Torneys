@@ -80,6 +80,23 @@ public class LifecycleTests : DbTest
     }
 
     [PgFact]
+    public async Task Generated_games_only_start_the_tournament_after_the_manager_publishes_them()
+    {
+        var t = await Seed.TournamentAsync(Src, status: "registration_closed");
+        var game = await Seed.GameAsync(Src, t, null, null, TimeSpan.FromMinutes(-5));
+        await ExecAsync("UPDATE games SET generated = true WHERE id = @G", new { G = game });
+
+        await Tournaments().RunOnceAsync(CancellationToken.None);
+        Assert.Equal("registration_closed", await StatusAsync(t));
+
+        await ExecAsync("UPDATE tournaments SET games_published_at = now() WHERE id = @T", new { T = t });
+        var (started, _) = await Tournaments().RunOnceAsync(CancellationToken.None);
+
+        Assert.Equal(1, started);
+        Assert.Equal("ongoing", await StatusAsync(t));
+    }
+
+    [PgFact]
     public async Task Cancelled_games_do_not_start_the_tournament()
     {
         var t = await Seed.TournamentAsync(Src, status: "registration_closed");

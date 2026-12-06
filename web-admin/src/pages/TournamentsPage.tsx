@@ -4,6 +4,7 @@ import { AppShell } from '@/components/AppShell'
 import { FilterPanel, PlaceFilter, ToggleGroup } from '@/components/FilterBar'
 import { Field } from '@/components/Field'
 import { DateConfirmationsBox } from '@/components/DatesBox'
+import { TeamsTable } from '@/components/PublishedTournaments'
 import { SuspendBox } from '@/components/SuspendBox'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -26,6 +27,7 @@ function TournamentCard({ t }: { t: AdminTournament }) {
   const [asking, setAsking] = useState<'toggle' | 'cancel' | 'refund' | null>(null)
   const [cancelled, setCancelled] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [teamsOpen, setTeamsOpen] = useState(false)
   const canAsk = !cancelled && (t.suspended || CAN_SUSPEND.includes(t.status))
 
   return (
@@ -99,6 +101,12 @@ function TournamentCard({ t }: { t: AdminTournament }) {
           onCancel={() => setAsking(null)}
         />
       )}
+      <div>
+        <Button variant="outline" size="sm" aria-expanded={teamsOpen} aria-label={`Equipas de ${t.name}`} onClick={() => setTeamsOpen(!teamsOpen)}>
+          {teamsOpen ? 'Esconder equipas' : 'Ver equipas'}
+        </Button>
+      </div>
+      {teamsOpen && <TeamsTable id={t.id} />}
       {t.hasPayments && (
         <div>
           <Button variant="outline" size="sm" aria-expanded={confirming} aria-label={`Confirmações de datas de ${t.name}`} onClick={() => setConfirming(!confirming)}>

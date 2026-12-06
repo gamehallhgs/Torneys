@@ -284,6 +284,29 @@ export interface PublishedTeam {
   players: number
   paid: number
   state: 'forming' | 'queued' | 'reserved' | 'confirmed'
+  /** 15a: equipa que saiu do torneio continua na lista, com o motivo do gestor. */
+  withdrawn?: boolean
+  withdrawnReason?: string | null
+}
+export type ContestStatus = 'pending' | 'proposed' | 'accepted' | 'rejected'
+/** 15c: contestação da exclusão de uma equipa, vista pelo admin. */
+export interface TeamContest {
+  id: string; status: ContestStatus; createdAt: string; message: string
+  team: { id: string; name: string }; tournament: { id: string; name: string }
+  club: string | null; leader: string | null
+  exclusion: { reason: string | null; rule: string | null; at: string | null }
+  refundCents: number
+  proposal: { decision: 'accept' | 'reject'; note: string | null; by: string | null; at: string | null } | null
+  canConfirm: boolean; canPropose: boolean
+  decision: { note: string | null; at: string; accepted: boolean } | null
+}
+/** 15a: um jogador de uma equipa (sem email, telefone nem data de nascimento completa). */
+export interface TeamMember {
+  name: string; age: number | null; gender: string | null; isLeader: boolean; paid: boolean; joinedAt: string | null
+}
+export interface TeamMembersResult {
+  team: { id: string; name: string; withdrawn: boolean; withdrawnReason: string | null }
+  members: TeamMember[]
 }
 export interface PublishResult {
   published: boolean
@@ -583,8 +606,12 @@ export interface GeneratedGameItem {
 
 /** 14i: equipa confirmada, com o estado de saída. */
 export interface TournamentTeam {
-  id: string; name: string; withdrawn: boolean; withdrawnKind: 'voluntary' | 'manager' | null
+  id: string; name: string; withdrawn: boolean; withdrawnKind: 'voluntary' | 'manager' | 'excluded' | null
   withdrawnReason: string | null; withdrawnAt: string | null
+  /** 15b: regra violada (exclusão) e segundos que ainda faltam para o gestor poder desfazer. */
+  excludedRule?: string | null; undoSecondsLeft?: number | null
+  /** 15c: contestação do líder (o gestor só vê, quem decide são 2 admins). */
+  contest?: { status: ContestStatus; message: string; decisionNote: string | null } | null
 }
 export interface WithdrawalChange { gameId: string; matchNumber: number; kind: 'annul' | 'admin_win' | 'admin_skip'; winnerTeamId: string | null; winnerName: string }
 export interface WithdrawalFill { gameId: string; matchNumber: number; side: 'home' | 'away'; teamId: string; teamName: string }
@@ -686,9 +713,11 @@ export const admin = {
   clearTieDecision: (id: string, decisionId: string) =>
     apiFetch<{ removed: boolean }>(`${B}/club-tournaments/${id}/standings/decisions/${decisionId}`, { method: 'DELETE' }),
   staffStandings: (id: string) => apiFetch<StaffStandings>(`${B}/club-tournaments/${id}/standings`),
-  tournamentTeams: (id: string) => apiFetch<{ canEdit: boolean; items: TournamentTeam[] }>(`${B}/club-tournaments/${id}/roster`),
-  withdrawTeam: (id: string, teamId: string, body: { kind: 'voluntary' | 'manager'; reason: string; preview: boolean }) =>
+  tournamentTeams: (id: string) => apiFetch<{ canEdit: boolean; undoSeconds?: number; items: TournamentTeam[] }>(`${B}/club-tournaments/${id}/roster`),
+  withdrawTeam: (id: string, teamId: string, body: { kind: 'voluntary' | 'manager' | 'excluded'; reason: string; preview: boolean; rule?: string }) =>
     apiFetch<WithdrawalResult>(`${B}/club-tournaments/${id}/teams/${teamId}/withdraw`, { body }),
+  undoExclusion: (id: string, teamId: string) =>
+    apiFetch<{ teamId: string; undone: boolean; gamesRestored: number }>(`${B}/club-tournaments/${id}/teams/${teamId}/exclusion/undo`, { body: {} }),
   annulGame: (id: string, gameId: string, reason: string) =>
     apiFetch<{ gameId: string; status: string }>(`${B}/club-tournaments/${id}/games/${gameId}/annul`, { body: { reason } }),
   restoreGame: (id: string, gameId: string) =>
@@ -724,6 +753,12 @@ export const admin = {
     if (!res.ok) throw new ApiError(res.status, null, 'Não foi possível exportar a auditoria.')
     return res.blob()
   },
+  teamContests: (status: 'open' | 'accepted' | 'rejected' | 'all') =>
+    apiFetch<{ items: TeamContest[] }>(`${B}/team-contests${status === 'all' ? '' : `?status=${status}`}`),
+  proposeContest: (id: string, decision: 'accept' | 'reject', note: string) =>
+    apiFetch<{ id: string; status: string }>(`${B}/team-contests/${id}/propose`, { body: { decision, note } }),
+  confirmContest: (id: string) => apiFetch<{ id: string; status: string; refundCents: number }>(`${B}/team-contests/${id}/confirm`, { body: {} }),
+  opposeContest: (id: string, note: string) => apiFetch<{ id: string; status: string }>(`${B}/team-contests/${id}/oppose`, { body: { note } }),
   refunds: () => apiFetch<{ items: RefundDue[]; pendingCents: number }>(`${B}/refunds`),
   clubVenues: (clubId: string, includeArchived: boolean) =>
     apiFetch<{ items: Venue[] }>(`${B}/venues?clubId=${clubId}${includeArchived ? '&includeArchived=true' : ''}`),
@@ -744,6 +779,10 @@ export const admin = {
   createDraft: (input: DraftInput) => apiFetch<TournamentDraft>(`${B}/tournament-drafts`, { body: input }),
   updateDraft: (id: string, input: DraftInput) => apiFetch<TournamentDraft>(`${B}/tournament-drafts/${id}`, { method: 'PUT', body: input }),
   setDraftCover: (id: string, file: File) => apiUpload<TournamentDraft>(`${B}/tournament-drafts/${id}/cover`, file),
+  setPublishedCover: (id: string, file: File) =>
+    apiUpload<{ hasCover: boolean; coverKey: string | null }>(`${B}/club-tournaments/${id}/cover`, file),
+  removePublishedCover: (id: string) =>
+    apiFetch<{ hasCover: boolean; coverKey: string | null }>(`${B}/club-tournaments/${id}/cover`, { method: 'DELETE' }),
   removeDraftCover: (id: string) => apiFetch<TournamentDraft>(`${B}/tournament-drafts/${id}/cover`, { method: 'DELETE' }),
   publishDraft: (id: string) => apiFetch<PublishResult>(`${B}/tournament-drafts/${id}/publish`, { body: {} }),
   publishedTournaments: (clubId?: string) =>
@@ -762,6 +801,7 @@ export const admin = {
     apiFetch<{ extended: boolean; registrationClosesAt: string }>(`${B}/club-tournaments/${id}/extend-registration`, { body: { registrationClosesAt } }),
   cancelPublished: (id: string, reason: string) =>
     apiFetch<{ cancelled: boolean }>(`${B}/club-tournaments/${id}/cancel`, { body: { reason } }),
+  teamMembers: (id: string, teamId: string) => apiFetch<TeamMembersResult>(`${B}/club-tournaments/${id}/teams/${teamId}/members`),
   publishedTeams: (id: string) => apiFetch<{ tournament: PublishedTournament; teams: PublishedTeam[] }>(`${B}/club-tournaments/${id}/teams`),
   deleteDraft: (id: string) => apiFetch<void>(`${B}/tournament-drafts/${id}`, { method: 'DELETE' }),
   restoreVenue: (id: string) => apiFetch<Venue>(`${B}/venues/${id}/restore`, { body: {} }),

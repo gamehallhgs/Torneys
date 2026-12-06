@@ -12,7 +12,7 @@ public sealed class TournamentStore(NpgsqlDataSource db)
         t.id, t.name, t.description, (SELECT c.name FROM clubs c WHERE c.id = t.club_id) AS organizer_name, t.sport, t.format, t.neutral_field, t.has_third_place, t.tiebreakers,
         t.status, (t.suspended_at IS NOT NULL) AS suspended, t.suspension_reason, t.registration_opens_at, t.registration_closes_at, t.starts_on, t.ends_on,
         t.location_name, t.district, t.municipality, t.location_address, t.entry_fee_cents, t.min_age, t.max_age, t.gender, COALESCE(t.max_teams, 2147483647) AS max_teams, t.min_teams,
-        t.min_players_per_team, t.max_players_per_team, t.rules_text, t.finished_at, t.voting_window_hours, (t.cover_key IS NOT NULL) AS has_cover,
+        t.min_players_per_team, t.max_players_per_team, t.rules_text, t.finished_at, t.voting_window_hours, (t.cover_key IS NOT NULL) AS has_cover, t.cover_key,
         (SELECT count(*)::int FROM teams x WHERE x.tournament_id = t.id) AS teams_registered,
         (SELECT count(*)::int FROM teams x WHERE x.tournament_id = t.id AND x.confirmed_at IS NOT NULL) AS teams_confirmed,
         (SELECT count(*)::int FROM teams x WHERE x.tournament_id = t.id AND x.reserved_at IS NOT NULL) AS teams_reserved

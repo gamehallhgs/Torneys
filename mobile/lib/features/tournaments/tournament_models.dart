@@ -136,6 +136,7 @@ class TournamentSummary {
     this.municipality,
     this.registrationOpensAt,
     this.hasCover = false,
+    this.coverKey,
   });
 
   final String id;
@@ -180,6 +181,9 @@ class TournamentSummary {
   /// Quando abrem as inscrições (null = já abertas desde a publicação).
   final DateTime? registrationOpensAt;
   final bool hasCover;
+
+  /// Muda sempre que o gestor troca a capa: faz parte do endereço da imagem para a app não mostrar a antiga.
+  final String? coverKey;
 
   /// "Pavilhão X · Cascais, Lisboa" (concelho e distrito só se existirem).
   String get placeLine {
@@ -239,6 +243,7 @@ class TournamentSummary {
         isFull: j['isFull'] is bool ? j['isFull'] as bool : (max > 0 && confirmed >= max),
         gender: (j['gender'] ?? 'mixed').toString(),
         hasCover: j['hasCover'] == true,
+        coverKey: j['coverKey']?.toString(),
         isSoldOut: j['isSoldOut'] is bool ? j['isSoldOut'] as bool : (max > 0 && confirmed >= max),
       );
   }

@@ -202,6 +202,8 @@ void main() {
   test('capa (13c-2): lê hasCover; sem o campo (servidor antigo) não há capa', () {
     expect(TournamentSummary.fromJson(summaryJson()).hasCover, isFalse);
     expect(TournamentSummary.fromJson(summaryJson()..['hasCover'] = true).hasCover, isTrue);
+    expect(TournamentSummary.fromJson(summaryJson()).coverKey, isNull);
+    expect(TournamentSummary.fromJson(summaryJson()..['coverKey'] = 'k1').coverKey, 'k1');
   });
 
   test('sem limite de equipas (13c-2b): maxTeams 0 não mostra "x/0" nem lota; lê minTeams', () {

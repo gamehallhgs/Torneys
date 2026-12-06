@@ -87,6 +87,16 @@ public static class TournamentEndpoints
                 return NoCover.ToResult();
             }
 
+            // A capa pode ser trocada: nada de guardar uma hora no navegador com o mesmo endereço. O navegador revalida
+            // sempre e a chave da capa serve de ETag (se não mudou, 304 sem reenviar a imagem).
+            var etag = $"\"{key:N}{(size == "thumb" ? "-t" : "")}\"";
+            ctx.Response.Headers.CacheControl = "private, no-cache";
+            ctx.Response.Headers.ETag = etag;
+            if (ctx.Request.Headers.IfNoneMatch.ToString() == etag)
+            {
+                return Results.StatusCode(StatusCodes.Status304NotModified);
+            }
+
             var file = size == "thumb" ? $"cover_{key:N}_thumb.webp" : $"cover_{key:N}.webp";
             var bytes = await images.ReadAsync(file, ct);
             if (bytes is null)
@@ -94,7 +104,6 @@ public static class TournamentEndpoints
                 return NoCover.ToResult();
             }
 
-            ctx.Response.Headers.CacheControl = "private, max-age=3600";
             return Results.File(bytes, "image/webp");
         });
 
@@ -159,5 +168,5 @@ public static class TournamentEndpoints
         r.LocationName, r.District, r.Municipality, r.EntryFeeCents, r.TeamsRegistered, TournamentRules.PublicMax(r.MaxTeams), r.MinAge, r.MaxAge,
         TournamentRules.AgeLabel(r.MinAge, r.MaxAge), r.RegistrationClosesAt,
         r.TeamsConfirmed, r.TeamsReserved >= r.MaxTeams, r.TeamsConfirmed >= r.MaxTeams, r.Gender,
-        r.Suspended, r.Suspended ? r.SuspensionReason : null, r.RegistrationOpensAt, r.HasCover, r.MinTeams);
+        r.Suspended, r.Suspended ? r.SuspensionReason : null, r.RegistrationOpensAt, r.HasCover, r.MinTeams, r.CoverKey);
 }

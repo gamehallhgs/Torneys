@@ -5,7 +5,7 @@ using Npgsql;
 
 namespace GameHall.Api.Modules.Staff;
 
-public sealed record WithdrawRequest(string? Kind, string? Reason, bool? Preview);
+public sealed record WithdrawRequest(string? Kind, string? Reason, bool? Preview, string? Rule = null);
 
 public sealed record GameReasonRequest(string? Reason);
 
@@ -50,6 +50,12 @@ public static class WithdrawalErrors
 
     public static readonly ApiError SlotInvalidTeam = new(StatusCodes.Status409Conflict, "slot_invalid_team",
         "Essa equipa não pode ocupar o lugar (não está confirmada, já saiu ou é a outra equipa do jogo).");
+
+    public static readonly ApiError UndoExpired = new(StatusCodes.Status409Conflict, "exclusion_undo_expired",
+        "Já passou o tempo para desfazer a exclusão. Se foi um engano, a equipa pode contestar junto da GameHall.");
+
+    public static readonly ApiError UndoConflict = new(StatusCodes.Status409Conflict, "exclusion_undo_conflict",
+        "Algum jogo afetado foi alterado entretanto, por isso já não se pode desfazer. A equipa pode contestar junto da GameHall.");
 
     public const string RefundNotice =
         "Se o motivo não for válido, a equipa tem direito a reembolso e és tu que tens de a reembolsar. "
@@ -97,6 +103,11 @@ public static class TournamentWithdrawalEndpoints
         public string? WithdrawnKind { get; set; }
         public string? WithdrawnReason { get; set; }
         public DateTime? WithdrawnAt { get; set; }
+        public string? ExcludedRule { get; set; }
+        public int? UndoSecondsLeft { get; set; }
+        public string? ContestStatus { get; set; }
+        public string? ContestMessage { get; set; }
+        public string? ContestDecision { get; set; }
     }
 
     private const string GameSql =
@@ -128,6 +139,20 @@ public static class TournamentWithdrawalEndpoints
         (await conn.QueryAsync<Guid>(new CommandDefinition(
             "SELECT id FROM teams WHERE tournament_id = @Id AND withdrawn_at IS NOT NULL",
             new { Id = id }, transaction: tx, cancellationToken: ct))).ToHashSet();
+
+    /// <summary>Estado (em JSON normalizado) de cada jogo do torneio, para comparar e repor.</summary>
+    private static async Task<Dictionary<Guid, string>> GameStatesAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid id, CancellationToken ct) =>
+        (await conn.QueryAsync<(Guid Id, string S)>(new CommandDefinition(
+            """
+            SELECT id, jsonb_build_object(
+                'status', status, 'home_team_id', home_team_id, 'away_team_id', away_team_id,
+                'home_goals', home_goals, 'away_goals', away_goals, 'home_penalties', home_penalties, 'away_penalties', away_penalties,
+                'annulled_at', annulled_at, 'status_before_annul', status_before_annul,
+                'decided_administratively', decided_administratively, 'admin_winner_team_id', admin_winner_team_id,
+                'admin_reason', admin_reason)::text AS s
+            FROM games WHERE tournament_id = @Id
+            """,
+            new { Id = id }, transaction: tx, cancellationToken: ct))).ToDictionary(x => x.Id, x => x.S);
 
     private static ApiError? CheckOpen(TInfo t)
     {
@@ -269,16 +294,28 @@ public static class TournamentWithdrawalEndpoints
 
             var rows = await conn.QueryAsync<TeamRow>(new CommandDefinition(
                 """
-                SELECT id, name, (confirmed_at IS NOT NULL) AS confirmed, (withdrawn_at IS NOT NULL) AS withdrawn,
-                       withdrawn_kind, withdrawn_reason, withdrawn_at
-                FROM teams WHERE tournament_id = @Id AND confirmed_at IS NOT NULL
-                ORDER BY confirmed_at, created_at, id
+                SELECT x.id, x.name, (x.confirmed_at IS NOT NULL) AS confirmed, (x.withdrawn_at IS NOT NULL) AS withdrawn,
+                       x.withdrawn_kind, x.withdrawn_reason, x.withdrawn_at, x.excluded_rule,
+                       CASE WHEN x.withdrawn_kind = 'excluded' AND x.exclusion_notified_at IS NULL
+                            THEN GREATEST(0, ceil(extract(epoch FROM (x.withdrawn_at + make_interval(secs => @Undo) - now()))))::int END
+                           AS undo_seconds_left,
+                       c.status AS contest_status, c.message AS contest_message,
+                       CASE WHEN c.status IN ('accepted', 'rejected') THEN c.decision_note END AS contest_decision
+                FROM teams x LEFT JOIN team_contests c ON c.team_id = x.id
+                WHERE x.tournament_id = @Id AND x.confirmed_at IS NOT NULL
+                ORDER BY x.confirmed_at, x.created_at, x.id
                 """,
-                new { Id = id }, cancellationToken: ct));
+                new { Id = id, Undo = Notifications.TeamExclusionNotices.UndoSeconds }, cancellationToken: ct));
             return Results.Ok(new
             {
                 canEdit = role == "manager" && CheckOpen(t) is null,
-                items = rows.Select(x => new { x.Id, x.Name, x.Withdrawn, x.WithdrawnKind, x.WithdrawnReason, x.WithdrawnAt }),
+                undoSeconds = Notifications.TeamExclusionNotices.UndoSeconds,
+                items = rows.Select(x => new
+                {
+                    x.Id, x.Name, x.Withdrawn, x.WithdrawnKind, x.WithdrawnReason, x.WithdrawnAt, x.ExcludedRule,
+                    Contest = x.ContestStatus is null ? null : new { status = x.ContestStatus, message = x.ContestMessage, decisionNote = x.ContestDecision },
+                    UndoSecondsLeft = x.UndoSecondsLeft is > 0 ? x.UndoSecondsLeft : null,
+                }),
             });
         }).RequireAuthorization(StaffSessionService.PolicyAny);
 
@@ -288,9 +325,15 @@ public static class TournamentWithdrawalEndpoints
             CancellationToken ct) =>
         {
             var fields = new Dictionary<string, string[]>();
-            if (req.Kind is not ("voluntary" or "manager"))
+            if (req.Kind is not ("voluntary" or "manager" or "excluded"))
             {
-                fields["kind"] = ["Indica se a equipa pediu para sair ou se a retiras tu."];
+                fields["kind"] = ["Indica se a equipa pediu para sair, se a retiras tu ou se a excluis por violar as regras."];
+            }
+
+            var rule = (req.Rule ?? "").Trim();
+            if (rule.Length > 200)
+            {
+                fields["rule"] = ["A regra violada tem no máximo 200 caracteres."];
             }
 
             var reasonError = RequireReason(req.Reason, out var reason);
@@ -346,27 +389,129 @@ public static class TournamentWithdrawalEndpoints
             var already = await WithdrawnAsync(conn, tx, id, ct);
             var plan = Withdrawal.Plan(rows.Select(ToPure).ToList(), teamId, already);
             var dto = PlanDto(plan.Changes, plan.Fills, plan.Notes, rows, names);
-            var notice = req.Kind == "manager" ? WithdrawalErrors.RefundNotice : null;
+            var notice = req.Kind is "manager" or "excluded" ? WithdrawalErrors.RefundNotice : null;
             if (preview)
             {
                 return Results.Ok(new { preview = true, team = new { team.Id, team.Name }, plan = dto, refundNotice = notice });
             }
 
+            var excluded = req.Kind == "excluded";
+            var before = excluded ? await GameStatesAsync(conn, tx, id, ct) : null;
             await conn.ExecuteAsync(new CommandDefinition(
-                "UPDATE teams SET withdrawn_at = @Now, withdrawn_kind = @Kind, withdrawn_reason = @Reason WHERE id = @T",
-                new { T = teamId, Now = now, Kind = req.Kind, Reason = reason }, transaction: tx, cancellationToken: ct));
+                "UPDATE teams SET withdrawn_at = @Now, withdrawn_kind = @Kind, withdrawn_reason = @Reason, excluded_rule = @Rule WHERE id = @T",
+                new { T = teamId, Now = now, Kind = req.Kind, Reason = reason, Rule = excluded && rule.Length > 0 ? rule : null },
+                transaction: tx, cancellationToken: ct));
             await ApplyAsync(conn, tx, rows, plan.Changes, plan.Fills, reason, now, ct);
+            if (before is not null)
+            {
+                // Guarda o estado dos jogos que mudaram (antes e depois) para o gestor poder desfazer durante um instante.
+                var afterStates = await GameStatesAsync(conn, tx, id, ct);
+                var changed = afterStates.Where(x => !before.TryGetValue(x.Key, out var b) || b != x.Value).Select(x => x.Key).ToList();
+                var snapshot = new
+                {
+                    before = changed.Where(before.ContainsKey).ToDictionary(k => k.ToString(), k => before[k]),
+                    after = changed.ToDictionary(k => k.ToString(), k => afterStates[k]),
+                };
+                await conn.ExecuteAsync(new CommandDefinition(
+                    "UPDATE teams SET exclusion_undo = @Undo::jsonb WHERE id = @T",
+                    new { T = teamId, Undo = System.Text.Json.JsonSerializer.Serialize(snapshot) }, transaction: tx, cancellationToken: ct));
+            }
+
             await audit.AppendAsync(conn, tx, audit.ActorOf(ctx),
-                new AuditEntry("tournament.team_withdrawn", "team", teamId.ToString(),
+                new AuditEntry(excluded ? "team.excluded" : "tournament.team_withdrawn", "team", teamId.ToString(),
                     Before: new { withdrawn = false },
                     After: new
                     {
-                        withdrawn = true, kind = req.Kind, team = team.Name, tournament = t.Name,
+                        withdrawn = true, kind = req.Kind, team = team.Name, tournament = t.Name, rule = excluded && rule.Length > 0 ? rule : null,
                         gamesChanged = plan.Changes.Count, slotsFilled = plan.Fills.Count,
                     },
                     Reason: reason, ClubId: club), ct);
             await tx.CommitAsync(ct);
             return Results.Ok(new { preview = false, team = new { team.Id, team.Name }, plan = dto, refundNotice = notice });
+        }).RequireAuthorization(StaffSessionService.PolicyManager);
+
+        // Desfazer a exclusão de uma equipa, só durante a janela curta antes de os membros serem avisados (15b).
+        g.MapPost("/club-tournaments/{id:guid}/teams/{teamId:guid}/exclusion/undo", async (
+            Guid id, Guid teamId, HttpContext ctx, NpgsqlDataSource db, StaffAudit audit, TimeProvider clock, CancellationToken ct) =>
+        {
+            var (club, scopeError) = ManagerClub(ctx);
+            if (scopeError is not null || club is null)
+            {
+                return (scopeError ?? StaffErrors.NotFound).ToResult();
+            }
+
+            var now = clock.GetUtcNow().UtcDateTime;
+            await using var conn = await db.OpenConnectionAsync(ct);
+            await using var tx = await conn.BeginTransactionAsync(ct);
+            var t = await FindAsync(conn, tx, id, club.Value, true, ct);
+            if (t is null)
+            {
+                return DraftErrors.NotFound.ToResult();
+            }
+
+            if (CheckOpen(t) is { } closed)
+            {
+                return closed.ToResult();
+            }
+
+            var team = await conn.QuerySingleOrDefaultAsync<(string Name, string? Kind, DateTime? At, DateTime? Notified, string? Undo, string? Reason, string? Rule)>(
+                new CommandDefinition(
+                    """
+                    SELECT name, withdrawn_kind, withdrawn_at, exclusion_notified_at, exclusion_undo::text, withdrawn_reason, excluded_rule
+                    FROM teams WHERE id = @T AND tournament_id = @Id FOR UPDATE
+                    """,
+                    new { T = teamId, Id = id }, transaction: tx, cancellationToken: ct));
+            if (team.Name is null)
+            {
+                return WithdrawalErrors.TeamNotFound.ToResult();
+            }
+
+            if (team.Kind != "excluded" || team.At is null || team.Notified is not null || team.Undo is null
+                || now > team.At.Value.AddSeconds(Notifications.TeamExclusionNotices.UndoSeconds))
+            {
+                return WithdrawalErrors.UndoExpired.ToResult();
+            }
+
+            using var doc = System.Text.Json.JsonDocument.Parse(team.Undo);
+            var beforeStates = doc.RootElement.GetProperty("before").EnumerateObject().ToDictionary(p => Guid.Parse(p.Name), p => p.Value.GetString() ?? "{}");
+            var afterStates = doc.RootElement.GetProperty("after").EnumerateObject().ToDictionary(p => Guid.Parse(p.Name), p => p.Value.GetString() ?? "{}");
+            var current = await GameStatesAsync(conn, tx, id, ct);
+            if (afterStates.Any(a => !current.TryGetValue(a.Key, out var c) || c != a.Value))
+            {
+                return WithdrawalErrors.UndoConflict.ToResult();
+            }
+
+            foreach (var (gameId, state) in beforeStates)
+            {
+                await conn.ExecuteAsync(new CommandDefinition(
+                    """
+                    UPDATE games SET status = @S::jsonb->>'status', home_team_id = (@S::jsonb->>'home_team_id')::uuid,
+                           away_team_id = (@S::jsonb->>'away_team_id')::uuid, home_goals = (@S::jsonb->>'home_goals')::int,
+                           away_goals = (@S::jsonb->>'away_goals')::int, home_penalties = (@S::jsonb->>'home_penalties')::int,
+                           away_penalties = (@S::jsonb->>'away_penalties')::int, annulled_at = (@S::jsonb->>'annulled_at')::timestamptz,
+                           status_before_annul = @S::jsonb->>'status_before_annul',
+                           decided_administratively = (@S::jsonb->>'decided_administratively')::boolean,
+                           admin_winner_team_id = (@S::jsonb->>'admin_winner_team_id')::uuid, admin_reason = @S::jsonb->>'admin_reason',
+                           updated_at = @Now
+                    WHERE id = @Id
+                    """,
+                    new { Id = gameId, S = state, Now = now }, transaction: tx, cancellationToken: ct));
+            }
+
+            await conn.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE teams SET withdrawn_at = NULL, withdrawn_kind = NULL, withdrawn_reason = NULL, excluded_rule = NULL,
+                       exclusion_undo = NULL, exclusion_notified_at = NULL
+                WHERE id = @T
+                """,
+                new { T = teamId }, transaction: tx, cancellationToken: ct));
+            await audit.AppendAsync(conn, tx, audit.ActorOf(ctx),
+                new AuditEntry("team.exclusion_undone", "team", teamId.ToString(),
+                    Before: new { withdrawn = true, kind = "excluded" },
+                    After: new { withdrawn = false, team = team.Name, tournament = t.Name, gamesRestored = beforeStates.Count },
+                    Reason: team.Reason, ClubId: club), ct);
+            await tx.CommitAsync(ct);
+            return Results.Ok(new { teamId, undone = true, gamesRestored = beforeStates.Count });
         }).RequireAuthorization(StaffSessionService.PolicyManager);
 
         // Anular um jogo (deixa de contar).

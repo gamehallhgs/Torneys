@@ -10,6 +10,7 @@ import HomePage from '@/pages/HomePage'
 import InvitePage from '@/pages/InvitePage'
 import LoginPage from '@/pages/LoginPage'
 import RequestsPage from '@/pages/RequestsPage'
+import ContestsPage from '@/pages/ContestsPage'
 import SettingsPage from '@/pages/SettingsPage'
 import VenuesPage from '@/pages/VenuesPage'
 import SecurityPage from '@/pages/SecurityPage'
@@ -52,6 +53,7 @@ export function AppRoutes() {
       <Route path="/definicoes" element={<Gate need="active" admin><SettingsPage /></Gate>} />
       <Route path="/torneios/:id/jogos" element={<Gate need="active"><GamesPage /></Gate>} />
       <Route path="/formatos" element={<Gate need="active"><FormatsPage /></Gate>} />
+      <Route path="/contestacoes" element={<Gate need="active" admin><ContestsPage /></Gate>} />
       <Route path="/pedidos" element={<Gate need="active" admin><RequestsPage /></Gate>} />
       <Route path="/" element={<Gate need="active"><HomePage /></Gate>} />
       <Route path="*" element={<Navigate to="/" replace />} />

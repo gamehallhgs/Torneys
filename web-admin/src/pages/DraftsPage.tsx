@@ -564,6 +564,7 @@ export default function DraftsPage() {
           reloadKey={tick}
           canAskSuspension={!suspended}
           canCancel={!suspended}
+          canEditCover={!suspended}
           onEdit={!suspended && editing === null ? (id) => void startEditPublished(id) : undefined}
         />
       )}

@@ -16,7 +16,7 @@ public class DeliveryRulesTests
             new[]
             {
                 "team_invite", "join_request", "team_confirmed", "slot_reserved", "reservation_expiring",
-                "reservation_expired", "game_starting", "game_changed", "tournament_suspended", "tournament_resumed", "tournament_cancelled", "tournament_changed", "tournament_removed", "dates_confirmation"
+                "reservation_expired", "game_starting", "game_changed", "tournament_suspended", "tournament_resumed", "tournament_cancelled", "tournament_changed", "tournament_removed", "dates_confirmation", "team_excluded", "team_contest_decided"
             },
             NotificationTypes.PushTypes);
     }
@@ -25,7 +25,7 @@ public class DeliveryRulesTests
     public void Email_is_expiring_confirmed_slot_reserved_and_tournament_suspension()
     {
         Assert.Equivalent(
-            new[] { "reservation_expiring", "team_confirmed", "slot_reserved", "tournament_suspended", "tournament_resumed", "tournament_cancelled" },
+            new[] { "reservation_expiring", "team_confirmed", "slot_reserved", "tournament_suspended", "tournament_resumed", "tournament_cancelled", "team_excluded", "team_contest_decided" },
             NotificationTypes.EmailTypes);
     }
 
@@ -93,4 +93,38 @@ public class DeliveryRulesTests
     [InlineData(HttpStatusCode.BadRequest, """{"error":{"status":"INVALID_ARGUMENT","message":"Invalid JSON payload"}}""", false)]
     public void Dead_tokens_are_detected(HttpStatusCode status, string body, bool dead) =>
         Assert.Equal(dead, FcmPushSender.IsDeadToken(status, body));
+
+    [Fact]
+    public void A_team_exclusion_goes_to_the_app_push_and_email_and_says_why()
+    {
+        Assert.Contains("team_excluded", NotificationTypes.InfoTypes);
+        Assert.Contains("team_excluded", NotificationTypes.PushTypes);
+        Assert.Contains("team_excluded", NotificationTypes.EmailTypes);
+        Assert.Equal(30, TeamExclusionNotices.UndoSeconds);
+
+        var text = ExclusionTexts.TeamExcluded("Taça", "Águias", " Jogador duplicado ", "Regra 4");
+        Assert.Contains("«Águias»", text);
+        Assert.Contains("Motivo: Jogador duplicado.", text);
+        Assert.Contains("Regra violada: Regra 4.", text);
+        Assert.Contains("contacta a GameHall", text);
+        Assert.DoesNotContain("Regra violada", ExclusionTexts.TeamExcluded("Taça", "Águias", "Motivo", null));
+    }
+
+    [Fact]
+    public void The_contest_answer_goes_to_the_app_push_and_email_and_quotes_the_admins_reply()
+    {
+        Assert.Contains("team_contest_decided", NotificationTypes.InfoTypes);
+        Assert.Contains("team_contest_decided", NotificationTypes.PushTypes);
+        Assert.Contains("team_contest_decided", NotificationTypes.EmailTypes);
+        Assert.Equal(7, GameHall.Api.Modules.Teams.TeamContestEndpoints.ContestDays);
+
+        var accepted = ContestTexts.Accepted("Taça", "Águias", 1250, " Foi um erro. ");
+        Assert.Contains("foi aceite", accepted);
+        Assert.Contains("12,50", accepted);
+        Assert.Contains("Resposta da GameHall: Foi um erro.", accepted);
+        Assert.DoesNotContain("reembolsada (", ContestTexts.Accepted("Taça", "Águias", 0, "Ok"));
+        var rejected = ContestTexts.Rejected("Taça", "Águias", "A regra foi violada.");
+        Assert.Contains("foi rejeitada", rejected);
+        Assert.Contains("A exclusão mantém-se", rejected);
+    }
 }

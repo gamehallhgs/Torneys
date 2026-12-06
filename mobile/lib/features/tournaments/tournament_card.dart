@@ -33,7 +33,7 @@ class TournamentCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (t.hasCover) ...[
-                  TournamentCover(tournamentId: t.id, thumb: true, height: 120),
+                  TournamentCover(tournamentId: t.id, version: t.coverKey, thumb: true, height: 120),
                   const SizedBox(height: 12),
                 ],
                 Row(

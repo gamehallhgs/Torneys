@@ -477,9 +477,9 @@ public static class TournamentDraftEndpoints
         WHERE id = @Id
         """;
 
-    private static string CoverFile(Guid key, bool thumb) => thumb ? $"cover_{key:N}_thumb.webp" : $"cover_{key:N}.webp";
+    internal static string CoverFile(Guid key, bool thumb) => thumb ? $"cover_{key:N}_thumb.webp" : $"cover_{key:N}.webp";
 
-    private static async Task DeleteCoverFilesAsync(IImageStorage images, Guid? key)
+    internal static async Task DeleteCoverFilesAsync(IImageStorage images, Guid? key)
     {
         if (key is not { } k)
         {
@@ -497,13 +497,13 @@ public static class TournamentDraftEndpoints
         }
     }
 
-    private static readonly ApiError ImageTooLarge =
+    internal static readonly ApiError ImageTooLarge =
         new(StatusCodes.Status413PayloadTooLarge, "image_too_large", "A imagem é grande de mais (máximo 5 MB).");
 
-    private static readonly ApiError ImageInvalid =
+    internal static readonly ApiError ImageInvalid =
         new(StatusCodes.Status400BadRequest, "image_invalid", "Envia uma imagem JPG, PNG ou WebP válida.");
 
-    private static readonly ApiError NoCover =
+    internal static readonly ApiError NoCover =
         new(StatusCodes.Status404NotFound, "cover_not_found", "Este torneio não tem imagem.");
 
     /// <summary>Capa do rascunho: o gestor envia (corpo = bytes da imagem) e remove; gestor e admin veem.</summary>
